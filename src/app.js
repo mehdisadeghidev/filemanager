@@ -337,6 +337,7 @@
     if (e.key === "Escape") {
       hide();
       topMenu.open = false;
+      if (selected.size) clearSelection();
     }
   });
   window.addEventListener("resize", hide);
