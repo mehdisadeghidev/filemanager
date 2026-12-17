@@ -10,7 +10,9 @@ mod folders;
 mod format;
 mod home;
 mod paths;
+mod reindex;
 mod search;
+mod state;
 mod transfer;
 mod upload;
 mod urls;
@@ -29,8 +31,18 @@ fn main() -> ExitCode {
         }
     };
 
+    let state = match config.state.as_deref() {
+        Some(path) => match state::State::open(path, &config.root) {
+            Ok(state) => Some(state),
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
     let router = Router::builder()
-        .with(app::App::new(config.root))
+        .with(app::App::new(config.root, state))
         .page(home::home)
         .route(assets::stylesheet)
         .route(assets::javascript)
@@ -38,10 +50,13 @@ fn main() -> ExitCode {
         .route(create::create)
         .route(delete::delete)
         .route(upload::upload)
+        .route(upload::upload_chunk)
+        .route(upload::cancel_upload)
         .route(download::download)
         .route(transfer::transfer)
         .route(search::search)
         .route(folders::browse)
+        .route(reindex::reindex)
         .build();
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()

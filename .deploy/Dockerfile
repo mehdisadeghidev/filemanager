@@ -16,14 +16,15 @@ RUN find src -name '*.rs' -exec touch {} + \
 
 FROM alpine:3.22
 RUN apk add --no-cache su-exec \
- && mkdir -p /data \
- && chown 65532:65532 /data
+ && mkdir -p /data /var/lib/filemanager \
+ && chown 65532:65532 /data /var/lib/filemanager \
+ && ln -s /var/lib/filemanager/state.sqlite /state.sqlite
 COPY --from=builder /app/target/release/filemanager /usr/local/bin/filemanager
 COPY .deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 755 /usr/local/bin/filemanager /usr/local/bin/entrypoint.sh
-VOLUME /data
+VOLUME /data /var/lib/filemanager
 EXPOSE 3001
 ENV PUID=65532 \
     PGID=65532
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["--data", "/data", "--listen", "0.0.0.0:3001"]
+CMD ["--data", "/data", "--listen", "0.0.0.0:3001", "--state", "/state.sqlite"]

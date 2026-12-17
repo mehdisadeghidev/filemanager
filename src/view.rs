@@ -20,6 +20,7 @@ pub struct Listing {
     pub query: String,
     pub ok: Option<String>,
     pub err: Option<String>,
+    pub index_enabled: bool,
 }
 
 pub fn page(cx: &Cx, listing: Listing) -> impl View {
@@ -30,6 +31,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
         query,
         ok,
         err,
+        index_enabled,
     } = listing;
     let searching = !query.is_empty();
     let empty = entries.is_empty();
@@ -58,19 +60,20 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                         <div class="menu">
                             <button type="button" data-top="upload">"Upload files…"</button>
                             <button type="button" data-top="new-folder">"New folder…"</button>
+                            if index_enabled {
+                                <button type="button" data-top="reindex">"Rebuild index"</button>
+                            }
                         </div>
                     </details>
                 </header>
-                if ok.is_some() || err.is_some() {
-                    <div class="toasts">
-                        if let Some(message) = ok {
-                            <div class="toast ok" role="status">(message)</div>
-                        }
-                        if let Some(message) = err {
-                            <div class="toast err" role="alert">(message)</div>
-                        }
-                    </div>
-                }
+                <div class="toasts" id="toasts" aria-live="polite">
+                    if let Some(message) = ok {
+                        <div class="toast ok" role="status">(message)</div>
+                    }
+                    if let Some(message) = err {
+                        <div class="toast err" role="alert">(message)</div>
+                    }
+                </div>
                 <div class="top">
                     <div class="crumbs">
                         for (index, crumb) in crumbs.iter().enumerate() {

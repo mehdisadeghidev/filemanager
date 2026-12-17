@@ -1,11 +1,21 @@
-use std::{io, path::Path as FsPath};
+use std::{
+    io,
+    path::Path as FsPath,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
 use tokio::fs::read_dir;
 
 use crate::{
+    app::App,
     format::{human_age, human_size},
     paths::join_rel,
+    state::walk_semaphore,
 };
 
 #[derive(Serialize)]
@@ -18,13 +28,24 @@ pub struct Entry {
 }
 
 pub const SEARCH_LIMIT: usize = 500;
+pub(crate) const MIN_QUERY_CHARS: usize = 2;
+const WALK_DIR_LIMIT: usize = 1_500;
+const WALK_TIME_LIMIT: Duration = Duration::from_millis(700);
 
-async fn list_entries(dir: &FsPath, rel_path: &str) -> Result<(Vec<Entry>, bool), io::Error> {
+pub(crate) async fn list_entries(
+    app: &App,
+    dir: &FsPath,
+    rel_path: &str,
+) -> Result<(Vec<Entry>, bool), io::Error> {
     let mut entries = Vec::new();
     let mut reader = read_dir(dir).await?;
     while let Some(entry) = reader.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(".fm-upload-") {
+            continue;
+        }
+        let rel = join_rel(rel_path, &name);
+        if app.is_internal_rel(&rel) {
             continue;
         }
         let Ok(metadata) = entry.metadata().await else {
@@ -38,60 +59,108 @@ async fn list_entries(dir: &FsPath, rel_path: &str) -> Result<(Vec<Entry>, bool)
                 human_size(metadata.len())
             },
             age: human_age(metadata.modified().ok()),
-            rel: join_rel(rel_path, &name),
+            rel,
             name,
         });
     }
     Ok((entries, false))
 }
 
-async fn search_entries(
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Bounded recursive walk used when no SQLite state is configured. It is
+/// time/directory capped, serialized, and never stats matched files.
+pub(crate) async fn bounded_search(
     base: &FsPath,
     prefix: &str,
     needle: &str,
+    dirs_only: bool,
+) -> Result<(Vec<Entry>, bool), io::Error> {
+    let permit = walk_semaphore().acquire().await.map_err(io::Error::other)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let guard = CancelOnDrop(cancel.clone());
+    let base = base.to_path_buf();
+    let prefix = prefix.to_string();
+    let needle = needle.to_string();
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        bounded_search_blocking(&base, &prefix, &needle, dirs_only, &cancel)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    drop(guard);
+    result
+}
+
+fn bounded_search_blocking(
+    base: &FsPath,
+    prefix: &str,
+    needle: &str,
+    dirs_only: bool,
+    cancel: &AtomicBool,
 ) -> Result<(Vec<Entry>, bool), io::Error> {
     let needle_lower = needle.to_lowercase();
+    let start = Instant::now();
     let mut entries = Vec::new();
     let mut stack = vec![(base.to_path_buf(), String::new())];
+    let mut dirs = 0usize;
+    let mut seen = 0usize;
     while let Some((dir, rel_dir)) = stack.pop() {
-        let Ok(mut reader) = read_dir(&dir).await else {
+        if cancel.load(Ordering::Relaxed)
+            || dirs >= WALK_DIR_LIMIT
+            || start.elapsed() >= WALK_TIME_LIMIT
+        {
+            return Ok((entries, true));
+        }
+        dirs += 1;
+        let Ok(reader) = std::fs::read_dir(&dir) else {
             continue;
         };
-        loop {
-            let entry = match reader.next_entry().await {
-                Ok(Some(entry)) => entry,
-                _ => break,
+        for item in reader {
+            seen += 1;
+            if seen.is_multiple_of(64)
+                && (cancel.load(Ordering::Relaxed) || start.elapsed() >= WALK_TIME_LIMIT)
+            {
+                return Ok((entries, true));
+            }
+            let Ok(entry) = item else {
+                continue;
             };
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.starts_with(".fm-upload-") {
                 continue;
             }
-            let Ok(file_type) = entry.file_type().await else {
+            let Ok(file_type) = entry.file_type() else {
                 continue;
             };
+            let is_dir = file_type.is_dir();
+            if dirs_only && !is_dir {
+                continue;
+            }
             let matched = contains_ignore_case(&name, needle, &needle_lower);
-            let child_rel = (file_type.is_dir() || matched).then(|| join_rel(&rel_dir, &name));
-            if file_type.is_dir() {
-                stack.push((entry.path(), child_rel.clone().unwrap_or_default()));
+            if !is_dir && !matched {
+                continue;
+            }
+            let child_rel = join_rel(&rel_dir, &name);
+            if is_dir {
+                stack.push((entry.path(), child_rel.clone()));
             }
             if !matched {
                 continue;
             }
-            let Ok(metadata) = entry.metadata().await else {
-                continue;
-            };
-            let is_dir = metadata.is_dir();
             entries.push(Entry {
                 name: name.into_owned(),
                 is_dir,
-                rel: join_rel(prefix, child_rel.as_deref().unwrap_or_default()),
-                size: if is_dir {
-                    "—".to_string()
-                } else {
-                    human_size(metadata.len())
-                },
-                age: human_age(metadata.modified().ok()),
+                rel: join_rel(prefix, &child_rel),
+                size: "—".to_string(),
+                age: "—".to_string(),
             });
             if entries.len() >= SEARCH_LIMIT {
                 return Ok((entries, true));
@@ -101,16 +170,37 @@ async fn search_entries(
     Ok((entries, false))
 }
 
+async fn search_entries(
+    base: &FsPath,
+    prefix: &str,
+    needle: &str,
+) -> Result<(Vec<Entry>, bool), io::Error> {
+    bounded_search(base, prefix, needle, false).await
+}
+
 pub async fn query_entries(
+    app: &App,
     dir: &FsPath,
     prefix: &str,
     q: &str,
 ) -> Result<(Vec<Entry>, bool), io::Error> {
     if q.is_empty() {
-        list_entries(dir, prefix).await
-    } else {
-        search_entries(dir, prefix, q).await
+        return list_entries(app, dir, prefix).await;
     }
+    if q.chars().count() < MIN_QUERY_CHARS {
+        return Ok((Vec::new(), false));
+    }
+    if let Some(state) = app.state.clone() {
+        let prefix = prefix.to_string();
+        let needle = q.to_string();
+        let (entries, truncated) =
+            tokio::task::spawn_blocking(move || state.search_entries(&prefix, &needle))
+                .await
+                .map_err(io::Error::other)?
+                .map_err(io::Error::other)?;
+        return Ok((entries, truncated));
+    }
+    search_entries(dir, prefix, q).await
 }
 
 pub fn sort_entries(entries: &mut [Entry]) {

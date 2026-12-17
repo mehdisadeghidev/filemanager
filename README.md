@@ -12,19 +12,24 @@ A fast, minimal, single-folder web file manager built with Rust and Topcoat.
 </div>
 
 File Manager exposes one folder through a clean browser UI: browse, search,
-upload, download, copy, move, create folders, and delete. No login, database, or
-external assets. The whole application is a single Rust binary serving
-server-rendered HTML with a small amount of embedded vanilla JavaScript.
+upload, download, copy, move, create folders, and delete. No login or external
+assets. The whole application is a single Rust binary serving server-rendered
+HTML with a small amount of embedded vanilla JavaScript, plus an optional
+SQLite search index.
 
 ## Features
 
 - **Single data folder** — pass `-d` / `--data`; every path is resolved inside
   that folder and traversal attempts are rejected.
-- **Fast live search** — recursive search runs on every keystroke and returns
-  paths relative to the current folder. Results are capped at 500 matches.
+- **Search** — without `--state`, live search uses a debounced, bounded walk
+  (time and directory limits) so large drives are not thrashed. With `--state`,
+  searches read a persistent SQLite path index. Results are capped at 500
+  matches and queries shorter than two characters are ignored.
 - **Uploads** — use the actions menu, right-click a folder or empty space, or
   drop files anywhere on the page to upload into the current folder.
-  Multiple files are supported.
+  Multiple files are supported with live progress, pause/resume, and cancel in
+  the progress toast. Files upload in resumable chunks, so pausing keeps the
+  bytes already transferred.
 - **Streaming downloads** — files are streamed with `Content-Length` and the
   correct MIME type.
 - **Copy and move** — bulk copy/move for files and folders, including across
@@ -39,7 +44,8 @@ server-rendered HTML with a small amount of embedded vanilla JavaScript.
   navigate with Home-rooted breadcrumbs.
 - **Polished UI** — toast notifications, light/dark color schemes, a compact
   centered layout, and no frontend build step.
-- **Low overhead** — async I/O, streaming transfers, no sessions, no database.
+- **Low overhead** — async I/O, streaming transfers, no sessions, and an
+  optional persistent search index that is built once and updated in place.
 
 ## Run
 
@@ -58,7 +64,26 @@ Without flags, the current directory is exposed on `127.0.0.1:3001`.
 | --- | --- | --- |
 | `-d`, `--data FOLDER` | current directory | Folder to expose. Only one folder is allowed. Also accepts `-d=FOLDER` / `--data=FOLDER`. |
 | `-l`, `--listen ADDR` | `127.0.0.1:3001` | Listen address. Also accepts `-l=ADDR` / `--listen=ADDR`. |
+| `-s`, `--state FILE` | disabled | SQLite search index file. Also accepts `-s=FILE` / `--state=FILE`. When omitted, search uses only the bounded walk. |
 | `-h`, `--help` | | Print usage. |
+
+### Search index (`--state`)
+
+When `--state FILE` is set, the first start scans the data folder once in the
+background (one sequential walker, batched SQLite transactions, names/paths
+only, no file-content reads or per-file stats) and reuses that database on
+later restarts instead of scanning again. Uploads, folder creation, deletes,
+copies, and moves update the index immediately. If the data folder stored in the
+database changes, the index is rebuilt for the new root. External filesystem
+changes are not watched: use the **Rebuild index** action in the top menu (or
+delete the state file and restart) to trigger a full background rebuild.
+
+The state file may be placed outside the data folder. If it is inside the data
+folder, the database and its `-wal`/`-shm`/`-journal` files are hidden from
+listings/search and blocked from downloads, uploads, transfers, and deletes.
+Search results come from the index without statting files, so their Size and
+Modified columns show `—`. For the least HDD contention, place `--state` on a
+separate SSD when available.
 
 ## Docker
 
@@ -74,8 +99,12 @@ docker run -d --name filemanager \
   ghcr.io/mehdisadeghidev/filemanager
 ```
 
-The container defaults to `--data /data --listen 0.0.0.0:3001`, with `/data`
-as a volume and port `3001` exposed.
+The container defaults to `--data /data --listen 0.0.0.0:3001 --state
+/state.sqlite`. `/state.sqlite` is a symlink to
+`/var/lib/filemanager/state.sqlite`, which is a writable volume so SQLite's
+sidecar files work and the index can persist. Pass a custom `-s` / `--state`
+in a custom command to override it; pass no state flag to use the bounded walk
+only.
 
 `PUID` and `PGID` default to `65532:65532`:
 
@@ -84,8 +113,8 @@ as a volume and port `3001` exposed.
   `PUID:PGID` (non-recursively, to avoid scanning large libraries on startup).
 - It starts the server through `su-exec` as `PUID:PGID`, so files and folders
   created by the app inherit that ownership.
-- Custom container commands using `-d` / `--data` are parsed and the custom
-  data root is chowned as well.
+- Custom container commands using `-d` / `--data` or `-s` / `--state` are
+  parsed and the custom data/state paths are chowned as well.
 - Starting the container with an explicit Docker `user:` skips the entrypoint's
   chown step; mount permissions must already match that user.
 
@@ -102,14 +131,16 @@ services:
       PGID: 1000
     volumes:
       - ./files:/data
+      - ./state:/var/lib/filemanager
     restart: unless-stopped
 ```
 
 ## Using the UI
 
 - Click a folder to open it, or a file to download it.
-- **Search** filters the current folder recursively as you type. Clearing the
-  search returns to the normal listing.
+- **Search** filters the current folder recursively as you type (debounced).
+  Clearing the search returns to the normal listing. In indexed mode it reads
+  the SQLite state; otherwise it returns bounded partial results.
 - **Multi-select** with Cmd-click (macOS) or Ctrl-click (other systems), then
   use Copy, Move, or Delete from the floating selection bar.
 - **Right-click** an item to copy, move, download, or delete it. Right-click a
@@ -128,11 +159,14 @@ The browser UI uses these embedded endpoints:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/` | HTML folder listing (`path`, optional `q`) |
-| `GET` | `/search` | JSON recursive search under `path` (`q`) |
-| `GET` | `/folders` | JSON immediate subfolders (`path`) or folder search (`q`) |
+| `GET` | `/search` | JSON search under `path` (`q`); indexed when `--state` is set |
+| `GET` | `/folders` | JSON immediate subfolders (`path`) or indexed/bounded folder search (`q`) |
 | `POST` | `/folders` | Create folder at `path` with `name`; returns JSON |
+| `POST` | `/reindex` | Start a full search-index rebuild in the background; returns JSON (`ok: false` when disabled or already running) |
 | `POST` | `/mkdir` | Create folder from the HTML form; redirects with toast |
-| `POST` | `/upload` | Multipart upload into `path` (`files` fields) |
+| `POST` | `/upload` | Multipart upload into `path` (`files` fields); redirects, or returns JSON when `Accept: application/json` |
+| `POST` | `/upload/chunk` | Append a resumable upload chunk (`upload_id`, `path`, `name`, `index`, `offset`, `last`, `chunk`) |
+| `POST` | `/upload/cancel` | Remove temporary chunks for `upload_id` under `path` |
 | `GET` | `/download` | Stream file at `path` |
 | `POST` | `/transfer` | Copy or move `src_paths` into `dst_dir` (`op=copy\|move`) |
 | `POST` | `/delete` | Delete `paths` |

@@ -36,7 +36,7 @@ pub async fn search(cx: &Cx, query: Option<Form<SearchQuery>>) -> Result<Json<Se
         return Err(not_found().into());
     }
     let q = query.q.unwrap_or_default().trim().to_string();
-    let (mut entries, _) = query_entries(&dir, &rel_path, &q).await?;
+    let (mut entries, _) = query_entries(app, &dir, &rel_path, &q).await?;
     sort_entries(&mut entries);
     Ok(Json(SearchResponse { entries }))
 }

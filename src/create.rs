@@ -81,6 +81,10 @@ async fn make_folder(app: &App, path: &str, name: &str) -> std::result::Result<S
     if !metadata.is_dir() {
         return Err("destination is not a folder".to_string());
     }
+    let rel = join_rel(path, name);
+    if app.is_internal_rel(&rel) {
+        return Err("reserved path".to_string());
+    }
     let target = parent.join(name);
     if tokio::fs::try_exists(&target).await.unwrap_or(true) {
         return Err(format!("already exists: {name}"));
@@ -88,5 +92,6 @@ async fn make_folder(app: &App, path: &str, name: &str) -> std::result::Result<S
     tokio::fs::create_dir(&target)
         .await
         .map_err(|error| io_message(&error))?;
-    Ok(join_rel(path, name))
+    app.index_upsert(&rel, true).await;
+    Ok(rel)
 }

@@ -13,7 +13,7 @@ use crate::{
     app::App,
     copy::{cleanup, copy_any},
     format::io_message,
-    paths::{file_label, parent_of, parse_paths},
+    paths::{file_label, join_rel, parent_of, parse_paths},
     urls::flash_url,
 };
 
@@ -79,6 +79,9 @@ async fn perform_transfer(
     if src_path.is_empty() {
         return Err("cannot transfer the shared folder".to_string());
     }
+    if app.contains_internal(src_path) {
+        return Err("cannot transfer the search index".to_string());
+    }
     let source = app.resolve(src_path).await?;
     let source_meta = tokio::fs::metadata(&source)
         .await
@@ -98,6 +101,10 @@ async fn perform_transfer(
     if destination == source || (source_meta.is_dir() && destination.starts_with(&source)) {
         return Err("cannot place a folder inside itself".to_string());
     }
+    let dest_rel = join_rel(dst_dir, &name.to_string_lossy());
+    if app.is_internal_rel(&dest_rel) {
+        return Err("cannot overwrite the search index".to_string());
+    }
     if tokio::fs::try_exists(&destination).await.unwrap_or(true) {
         return Err(format!(
             "destination already exists: {}",
@@ -107,7 +114,10 @@ async fn perform_transfer(
 
     if moving {
         match tokio::fs::rename(&source, &destination).await {
-            Ok(()) => {}
+            Ok(()) => {
+                app.index_rename(src_path, &dest_rel, source_meta.is_dir())
+                    .await;
+            }
             Err(error) if error.raw_os_error() == Some(18) => {
                 // EXDEV: different filesystem/mount, fall back to copy + remove.
                 if let Err(error) = copy_any(&source, &destination, source_meta.is_dir()).await {
@@ -118,11 +128,14 @@ async fn perform_transfer(
                     tokio::fs::remove_dir_all(&source)
                         .await
                         .map_err(|error| io_message(&error))?;
+                    app.index_add_tree(&dest_rel).await;
                 } else {
                     tokio::fs::remove_file(&source)
                         .await
                         .map_err(|error| io_message(&error))?;
+                    app.index_upsert(&dest_rel, false).await;
                 }
+                app.index_remove(src_path).await;
             }
             Err(error) => return Err(io_message(&error)),
         }
@@ -131,6 +144,11 @@ async fn perform_transfer(
         if let Err(error) = copy_any(&source, &destination, source_meta.is_dir()).await {
             cleanup(&destination, source_meta.is_dir()).await;
             return Err(io_message(&error));
+        }
+        if source_meta.is_dir() {
+            app.index_add_tree(&dest_rel).await;
+        } else {
+            app.index_upsert(&dest_rel, false).await;
         }
         Ok(())
     }

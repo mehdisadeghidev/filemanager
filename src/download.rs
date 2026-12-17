@@ -34,6 +34,9 @@ struct DownloadQuery {
 #[route(GET "/download")]
 pub async fn download(cx: &Cx, Form(query): Form<DownloadQuery>) -> Result<Response> {
     let app = context::<App>(cx);
+    if app.is_internal_rel(&query.path) {
+        return Err(not_found().into());
+    }
     let file_path = app.resolve(&query.path).await.map_err(|_| not_found())?;
 
     let metadata = tokio::fs::metadata(&file_path)

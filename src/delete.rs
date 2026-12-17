@@ -58,6 +58,9 @@ async fn delete_one(app: &App, rel: &str) -> std::result::Result<(), String> {
     if rel.is_empty() {
         return Err("cannot delete the shared folder".to_string());
     }
+    if app.contains_internal(rel) {
+        return Err("cannot delete the search index".to_string());
+    }
     let target = app.resolve(rel).await?;
     let metadata = tokio::fs::metadata(&target)
         .await
@@ -71,5 +74,6 @@ async fn delete_one(app: &App, rel: &str) -> std::result::Result<(), String> {
             .await
             .map_err(|error| io_message(&error))?;
     }
+    app.index_remove(rel).await;
     Ok(())
 }

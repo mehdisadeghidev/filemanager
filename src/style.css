@@ -46,6 +46,17 @@ tr:last-child td:last-child { border-bottom-right-radius: 8px; }
 .toast.ok { border-color: var(--ok); color: var(--ok); }
 .toast.err { border-color: var(--danger); color: var(--danger); }
 .toast.hide { opacity: 0; transform: translateY(-6px); }
+.toast.progress { cursor: default; display: grid; gap: 6px; }
+.toast-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.toast-title { font-weight: 600; overflow-wrap: anywhere; }
+.toast-percent, .toast-detail { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.toast-percent { flex: none; white-space: nowrap; }
+.toast-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.toast-actions button { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.toast progress { appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 5px; border-radius: 999px; background: var(--bg); }
+.toast progress::-webkit-progress-bar { background: transparent; }
+.toast progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; transition: inline-size .15s ease-out; }
+.toast progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; transition: inline-size .15s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .empty { padding: 26px 12px; text-align: center; color: var(--muted); }
 .ctx { position: fixed; z-index: 20; min-width: 150px; padding: 4px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }

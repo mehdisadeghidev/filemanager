@@ -5,9 +5,9 @@
   const newDlg = document.getElementById("new-folder-dialog");
   const transferDlg = document.getElementById("transfer-dialog");
   const deleteDlg = document.getElementById("delete-dialog");
-  const uploadForm = document.getElementById("upload-form");
   const uploadInput = document.getElementById("upload-input");
   const dropzone = document.getElementById("dropzone");
+  const toasts = document.getElementById("toasts");
   const topMenu = document.querySelector(".top-menu");
   const newBtn = ctx.querySelector('[data-act="new-folder"]');
   const uploadBtn = ctx.querySelector('[data-act="upload"]');
@@ -20,6 +20,22 @@
   const selected = new Set();
   let row = null;
   let pendingUploadPath = path;
+
+  const dismissToast = (toast) => {
+    if (!toast.isConnected) return;
+    toast.classList.add("hide");
+    setTimeout(() => toast.remove(), 220);
+  };
+  const showToast = (kind, message) => {
+    const toast = document.createElement("div");
+    toast.className = `toast ${kind}`;
+    toast.setAttribute("role", kind === "err" ? "alert" : "status");
+    toast.textContent = message;
+    toast.addEventListener("click", () => dismissToast(toast));
+    toasts.append(toast);
+    setTimeout(() => dismissToast(toast), 4000);
+    return toast;
+  };
 
   const itemRows = () => Array.from(document.querySelectorAll("tr.item"));
   const syncSelection = () => {
@@ -50,6 +66,7 @@
   let browsePath = path;
   let pickerSeq = 0;
   let pickerAbort = null;
+  let pickerTimer = null;
 
   const setBrowsePath = (next) => {
     browsePath = next;
@@ -71,6 +88,10 @@
     }
   };
   const loadFolders = async (query) => {
+    if (pickerTimer) {
+      clearTimeout(pickerTimer);
+      pickerTimer = null;
+    }
     const seq = ++pickerSeq;
     if (pickerAbort) pickerAbort.abort();
     const controller = new AbortController();
@@ -168,7 +189,19 @@
     if (!btn) return;
     enterFolder(btn.dataset.folder);
   });
-  folderSearch.addEventListener("input", () => loadFolders(folderSearch.value));
+  const scheduleFolders = () => {
+    if (pickerAbort) {
+      pickerAbort.abort();
+      pickerAbort = null;
+    }
+    pickerSeq++;
+    clearTimeout(pickerTimer);
+    pickerTimer = setTimeout(() => {
+      pickerTimer = null;
+      loadFolders(folderSearch.value);
+    }, 250);
+  };
+  folderSearch.addEventListener("input", scheduleFolders);
 
   const openTransfer = (act, targets) => {
     if (!targets.length) return;
@@ -202,6 +235,232 @@
 
   const targetPath = () => (row && row.dataset.dir === "true" ? row.dataset.rel : path);
 
+  const formatBytes = (bytes) => {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return unit === 0 ? `${bytes} B` : `${value.toFixed(1)} ${units[unit]}`;
+  };
+
+  const uploadToast = (title, { onPause, onCancel }) => {
+    const toast = document.createElement("div");
+    toast.className = "toast progress";
+    toast.setAttribute("role", "status");
+    const row = document.createElement("div");
+    row.className = "toast-row";
+    const titleEl = document.createElement("span");
+    titleEl.className = "toast-title";
+    const percentEl = document.createElement("span");
+    percentEl.className = "toast-percent";
+    percentEl.textContent = "0%";
+    row.append(titleEl, percentEl);
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    bar.value = 0;
+    const detail = document.createElement("span");
+    detail.className = "toast-detail";
+    const actions = document.createElement("div");
+    actions.className = "toast-actions";
+    const pauseBtn = document.createElement("button");
+    pauseBtn.type = "button";
+    pauseBtn.textContent = "Pause";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "danger";
+    cancelBtn.textContent = "Cancel";
+    actions.append(pauseBtn, cancelBtn);
+    toast.append(row, bar, detail, actions);
+    toasts.append(toast);
+    const setTitle = (value) => {
+      titleEl.textContent = value;
+      bar.setAttribute("aria-label", value);
+    };
+    pauseBtn.addEventListener("click", onPause);
+    cancelBtn.addEventListener("click", onCancel);
+    setTitle(title);
+    return {
+      toast,
+      setTitle,
+      update(loaded, total) {
+        const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        percentEl.textContent = `${pct}%`;
+        bar.value = pct;
+        detail.textContent = `${formatBytes(Math.min(loaded, total))} of ${formatBytes(total)}`;
+      },
+      setPaused(paused) {
+        pauseBtn.textContent = paused ? "Resume" : "Pause";
+      },
+    };
+  };
+
+  const CHUNK_SIZE = 1024 * 1024;
+
+  const uploadFiles = (files, destPath) => {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const totalBytes = list.reduce((sum, file) => sum + file.size, 0);
+    const uploadId = crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const state = {
+      index: 0,
+      offset: 0,
+      completed: 0,
+      paused: false,
+      canceled: false,
+      xhr: null,
+    };
+    const label = () =>
+      list.length === 1 ? list[0].name : `${state.index + 1} of ${list.length}`;
+    const progress = uploadToast(
+      list.length === 1 ? `Uploading ${list[0].name}…` : `Uploading 1 of ${list.length}…`,
+      { onPause: () => togglePause(), onCancel: () => cancel() },
+    );
+    progress.update(0, totalBytes);
+
+    const setTitle = () => {
+      progress.setTitle(
+        state.paused ? `Paused · ${label()}` : `Uploading ${label()}…`,
+      );
+    };
+
+    const finishUrl = (key, message) => {
+      const target = new URL("/", location.origin);
+      if (destPath) target.searchParams.set("path", destPath);
+      target.searchParams.set(key, message);
+      location.href = target;
+    };
+
+    const cleanup = () => {
+      fetch("/upload/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ upload_id: uploadId, path: destPath }),
+        keepalive: true,
+      }).catch(() => {});
+    };
+
+    const fail = (message) => {
+      if (state.canceled) return;
+      state.canceled = true;
+      if (state.xhr) state.xhr.abort();
+      cleanup();
+      progress.toast.remove();
+      if (state.index > 0) {
+        const kept = `${state.index} file${state.index === 1 ? "" : "s"} kept`;
+        finishUrl("err", `${message} · ${kept}`);
+      } else {
+        showToast("err", message);
+      }
+    };
+
+    const cancel = () => {
+      if (state.canceled) return;
+      state.canceled = true;
+      if (state.xhr) state.xhr.abort();
+      cleanup();
+      progress.toast.remove();
+      if (state.index > 0) {
+        const kept = `${state.index} file${state.index === 1 ? "" : "s"} kept`;
+        finishUrl("msg", `Upload canceled · ${kept}`);
+      } else {
+        showToast("", "Upload canceled");
+      }
+    };
+
+    const pause = () => {
+      state.paused = true;
+      progress.setPaused(true);
+      setTitle();
+      progress.update(state.completed + state.offset, totalBytes);
+    };
+
+    const resume = () => {
+      state.paused = false;
+      progress.setPaused(false);
+      setTitle();
+      sendChunk();
+    };
+
+    const togglePause = () => {
+      if (state.canceled) return;
+      if (state.paused) resume();
+      else pause();
+    };
+
+    const sendChunk = () => {
+      if (state.paused || state.canceled) return;
+      const file = list[state.index];
+      if (!file) {
+        progress.toast.remove();
+        const count = list.length === 1 ? "file" : "files";
+        finishUrl(
+          "msg",
+          `Uploaded ${list.length} ${count} (${formatBytes(totalBytes)})`,
+        );
+        return;
+      }
+      const end = Math.min(state.offset + CHUNK_SIZE, file.size);
+      const last = end >= file.size;
+      const body = new FormData();
+      body.append("upload_id", uploadId);
+      body.append("path", destPath);
+      body.append("name", file.name);
+      body.append("index", String(state.index));
+      body.append("offset", String(state.offset));
+      body.append("last", last ? "1" : "0");
+      body.append("chunk", file.slice(state.offset, end), file.name);
+      setTitle();
+
+      const xhr = new XMLHttpRequest();
+      state.xhr = xhr;
+      xhr.open("POST", "/upload/chunk");
+      xhr.setRequestHeader("Accept", "application/json");
+      xhr.upload.addEventListener("progress", (event) => {
+        if (state.paused || state.canceled) return;
+        const current = Math.min(event.loaded, end - state.offset);
+        progress.update(state.completed + state.offset + current, totalBytes);
+      });
+      xhr.addEventListener("load", () => {
+        state.xhr = null;
+        if (state.canceled) return;
+        let data = null;
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {}
+        if (!(xhr.status >= 200 && xhr.status < 300 && data && data.ok)) {
+          fail((data && data.message) || `Upload failed${xhr.status ? ` (${xhr.status})` : ""}`);
+          return;
+        }
+        state.offset = end;
+        if (last) {
+          state.completed += file.size;
+          state.offset = 0;
+          state.index++;
+        }
+        if (state.paused) {
+          progress.update(state.completed + state.offset, totalBytes);
+          return;
+        }
+        sendChunk();
+      });
+      xhr.addEventListener("error", () => {
+        state.xhr = null;
+        if (!state.canceled) fail("Upload failed");
+      });
+      xhr.addEventListener("abort", () => {
+        state.xhr = null;
+      });
+      xhr.send(body);
+    };
+
+    sendChunk();
+  };
+
   const startUpload = (destPath) => {
     pendingUploadPath = destPath;
     uploadInput.value = "";
@@ -210,8 +469,9 @@
 
   uploadInput.addEventListener("change", () => {
     if (!uploadInput.files.length) return;
-    uploadForm.querySelector('[name="path"]').value = pendingUploadPath;
-    uploadForm.submit();
+    const files = Array.from(uploadInput.files);
+    uploadInput.value = "";
+    uploadFiles(files, pendingUploadPath);
   });
 
   const openNewFolder = (destPath) => {
@@ -267,7 +527,12 @@
   };
   let searchSeq = 0;
   let searchAbort = null;
+  let searchTimer = null;
   const liveSearch = async () => {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
     const q = searchInput.value;
     const seq = ++searchSeq;
     const pageUrl = new URL(location.href);
@@ -292,7 +557,19 @@
       if (error.name !== "AbortError") console.error(error);
     }
   };
-  searchInput.addEventListener("input", liveSearch);
+  const scheduleSearch = () => {
+    if (searchAbort) {
+      searchAbort.abort();
+      searchAbort = null;
+    }
+    searchSeq++;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      liveSearch();
+    }, 250);
+  };
+  searchInput.addEventListener("input", scheduleSearch);
   document.querySelector("form.search").addEventListener("submit", (event) => {
     event.preventDefault();
     liveSearch();
@@ -371,12 +648,27 @@
     else if (act === "delete") openDelete(targets);
   });
 
+  const reindex = async () => {
+    try {
+      const response = await fetch("/reindex", { method: "POST" });
+      if (!response.ok) throw new Error("request failed");
+      const data = await response.json();
+      showToast(
+        data.ok ? "ok" : "err",
+        data.message || (data.ok ? "Index rebuild started" : "Could not rebuild index"),
+      );
+    } catch {
+      showToast("err", "Could not rebuild index");
+    }
+  };
+
   topMenu.querySelectorAll("[data-top]").forEach((btn) => {
     btn.addEventListener("click", () => {
       topMenu.open = false;
       const act = btn.dataset.top;
       if (act === "upload") startUpload(path);
       else if (act === "new-folder") openNewFolder(path);
+      else if (act === "reindex") reindex();
     });
   });
 
@@ -385,12 +677,8 @@
   });
 
   document.querySelectorAll(".toast").forEach((toast) => {
-    const dismiss = () => {
-      toast.classList.add("hide");
-      setTimeout(() => toast.remove(), 220);
-    };
-    toast.addEventListener("click", dismiss);
-    setTimeout(dismiss, 4000);
+    toast.addEventListener("click", () => dismissToast(toast));
+    setTimeout(() => dismissToast(toast), 4000);
   });
 
   const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
@@ -418,8 +706,6 @@
     dropzone.hidden = true;
     const files = e.dataTransfer.files;
     if (!files || !files.length) return;
-    uploadForm.querySelector('[name="path"]').value = path;
-    uploadInput.files = files;
-    uploadForm.submit();
+    uploadFiles(files, path);
   });
 })();
