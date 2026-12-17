@@ -27,4 +27,4 @@ EXPOSE 3001
 ENV PUID=65532 \
     PGID=65532
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["--data", "/data", "--listen", "0.0.0.0:3001", "--state", "/state.sqlite"]
+CMD ["--data", "/data", "--listen", "0.0.0.0:3001"]

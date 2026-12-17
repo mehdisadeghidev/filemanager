@@ -98,6 +98,89 @@ pub(crate) async fn bounded_search(
     result
 }
 
+struct WalkCtx<'a> {
+    prefix: &'a str,
+    needle: &'a str,
+    needle_lower: &'a str,
+    dirs_only: bool,
+    start: Instant,
+    cancel: &'a AtomicBool,
+    stop: &'a AtomicBool,
+    truncated: &'a AtomicBool,
+}
+
+fn scan_dir(
+    ctx: &WalkCtx<'_>,
+    dir: &FsPath,
+    rel_dir: &str,
+    entries: &mut Vec<Entry>,
+    subdirs: &mut Vec<(std::path::PathBuf, String)>,
+) {
+    let Ok(reader) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut seen = 0usize;
+    for item in reader {
+        seen += 1;
+        if seen.is_multiple_of(64) {
+            if ctx.cancel.load(Ordering::Relaxed) {
+                ctx.stop.store(true, Ordering::Relaxed);
+                return;
+            }
+            if ctx.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            if ctx.start.elapsed() >= WALK_TIME_LIMIT {
+                ctx.truncated.store(true, Ordering::Relaxed);
+                ctx.stop.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+        let Ok(entry) = item else {
+            continue;
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".fm-upload-") {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_dir = file_type.is_dir();
+        if ctx.dirs_only && !is_dir {
+            continue;
+        }
+        let matched = contains_ignore_case(&name, ctx.needle, ctx.needle_lower);
+        if !is_dir && !matched {
+            continue;
+        }
+        let child_rel = join_rel(rel_dir, &name);
+        if is_dir {
+            subdirs.push((entry.path(), child_rel.clone()));
+        }
+        if !matched {
+            continue;
+        }
+        entries.push(Entry {
+            name: name.into_owned(),
+            is_dir,
+            rel: join_rel(ctx.prefix, &child_rel),
+            size: "—".to_string(),
+            age: "—".to_string(),
+        });
+        if entries.len() >= SEARCH_LIMIT {
+            ctx.truncated.store(true, Ordering::Relaxed);
+            ctx.stop.store(true, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+/// Bounded breadth-first walk used when no SQLite state is configured. It is
+/// time/directory capped, serialized against other searches, and never stats
+/// matched files. Sequential on purpose: HDD/ntfs-3g seeks thrash under
+/// parallel scans.
 fn bounded_search_blocking(
     base: &FsPath,
     prefix: &str,
@@ -107,67 +190,66 @@ fn bounded_search_blocking(
 ) -> Result<(Vec<Entry>, bool), io::Error> {
     let needle_lower = needle.to_lowercase();
     let start = Instant::now();
+    let stop = AtomicBool::new(false);
+    let truncated = AtomicBool::new(false);
+    let ctx = WalkCtx {
+        prefix,
+        needle,
+        needle_lower: &needle_lower,
+        dirs_only,
+        start,
+        cancel,
+        stop: &stop,
+        truncated: &truncated,
+    };
     let mut entries = Vec::new();
-    let mut stack = vec![(base.to_path_buf(), String::new())];
+    let mut frontier = vec![(base.to_path_buf(), String::new())];
     let mut dirs = 0usize;
-    let mut seen = 0usize;
-    while let Some((dir, rel_dir)) = stack.pop() {
-        if cancel.load(Ordering::Relaxed)
-            || dirs >= WALK_DIR_LIMIT
+
+    while !frontier.is_empty() {
+        if cancel.load(Ordering::Relaxed) {
+            truncated.store(true, Ordering::Relaxed);
+            break;
+        }
+        if stop.load(Ordering::Relaxed) || start.elapsed() >= WALK_TIME_LIMIT {
+            truncated.store(true, Ordering::Relaxed);
+            break;
+        }
+        let remaining = WALK_DIR_LIMIT.saturating_sub(dirs);
+        if frontier.len() > remaining {
+            frontier.truncate(remaining);
+            truncated.store(true, Ordering::Relaxed);
+        }
+        if frontier.is_empty() {
+            break;
+        }
+        dirs += frontier.len();
+
+        let mut next = Vec::new();
+        for (dir, rel_dir) in &frontier {
+            let mut subdirs = Vec::new();
+            scan_dir(&ctx, dir, rel_dir, &mut entries, &mut subdirs);
+            next.append(&mut subdirs);
+            if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+
+        if entries.len() > SEARCH_LIMIT {
+            entries.truncate(SEARCH_LIMIT);
+            truncated.store(true, Ordering::Relaxed);
+        }
+        if stop.load(Ordering::Relaxed)
+            || truncated.load(Ordering::Relaxed)
+            || cancel.load(Ordering::Relaxed)
             || start.elapsed() >= WALK_TIME_LIMIT
         {
-            return Ok((entries, true));
+            truncated.store(true, Ordering::Relaxed);
+            break;
         }
-        dirs += 1;
-        let Ok(reader) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for item in reader {
-            seen += 1;
-            if seen.is_multiple_of(64)
-                && (cancel.load(Ordering::Relaxed) || start.elapsed() >= WALK_TIME_LIMIT)
-            {
-                return Ok((entries, true));
-            }
-            let Ok(entry) = item else {
-                continue;
-            };
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(".fm-upload-") {
-                continue;
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let is_dir = file_type.is_dir();
-            if dirs_only && !is_dir {
-                continue;
-            }
-            let matched = contains_ignore_case(&name, needle, &needle_lower);
-            if !is_dir && !matched {
-                continue;
-            }
-            let child_rel = join_rel(&rel_dir, &name);
-            if is_dir {
-                stack.push((entry.path(), child_rel.clone()));
-            }
-            if !matched {
-                continue;
-            }
-            entries.push(Entry {
-                name: name.into_owned(),
-                is_dir,
-                rel: join_rel(prefix, &child_rel),
-                size: "—".to_string(),
-                age: "—".to_string(),
-            });
-            if entries.len() >= SEARCH_LIMIT {
-                return Ok((entries, true));
-            }
-        }
+        frontier = next;
     }
-    Ok((entries, false))
+    Ok((entries, truncated.load(Ordering::Relaxed)))
 }
 
 async fn search_entries(
@@ -265,6 +347,35 @@ mod tests {
             .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].rel, "Sub/Deep/target.txt");
+
+        tokio::fs::remove_dir_all(&base).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn walk_finds_matches_across_sibling_directories() {
+        let base = std::env::temp_dir().join(format!(
+            "filemanager-sibling-search-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        for index in 0..12 {
+            let dir = base.join(format!("dir{index}"));
+            tokio::fs::create_dir_all(&dir).await.unwrap();
+            tokio::fs::write(dir.join(format!("hit{index}.txt")), b"x")
+                .await
+                .unwrap();
+        }
+
+        let (entries, truncated) = search_entries(&base, "", "hit").await.unwrap();
+        let mut rels: Vec<&str> = entries.iter().map(|entry| entry.rel.as_str()).collect();
+        rels.sort();
+        assert_eq!(rels.len(), 12);
+        assert!(rels.contains(&"dir0/hit0.txt"));
+        assert!(rels.contains(&"dir11/hit11.txt"));
+        assert!(!truncated);
 
         tokio::fs::remove_dir_all(&base).await.unwrap();
     }

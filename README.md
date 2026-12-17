@@ -21,10 +21,11 @@ SQLite search index.
 
 - **Single data folder** — pass `-d` / `--data`; every path is resolved inside
   that folder and traversal attempts are rejected.
-- **Search** — without `--state`, live search uses a debounced, bounded walk
-  (time and directory limits) so large drives are not thrashed. With `--state`,
-  searches read a persistent SQLite path index. Results are capped at 500
-  matches and queries shorter than two characters are ignored.
+- **Search** — without `--state`, live search uses a debounced, sequential
+  breadth-first walk (time and directory limits) so shallow matches surface
+  first without thrashing large drives. With `--state`, searches read a
+  persistent SQLite path index. Results are capped at 500 matches and queries
+  shorter than two characters are ignored.
 - **Uploads** — use the actions menu, right-click a folder or empty space, or
   drop files anywhere on the page to upload into the current folder.
   Multiple files are supported with live progress, pause/resume, and cancel in
@@ -99,12 +100,12 @@ docker run -d --name filemanager \
   ghcr.io/mehdisadeghidev/filemanager
 ```
 
-The container defaults to `--data /data --listen 0.0.0.0:3001 --state
-/state.sqlite`. `/state.sqlite` is a symlink to
-`/var/lib/filemanager/state.sqlite`, which is a writable volume so SQLite's
-sidecar files work and the index can persist. Pass a custom `-s` / `--state`
-in a custom command to override it; pass no state flag to use the bounded walk
-only.
+The container defaults to `--data /data --listen 0.0.0.0:3001`, so the SQLite
+search index is disabled and search uses the bounded walk. To enable the
+index, pass `--state /state.sqlite` in a custom command. `/state.sqlite` is a
+symlink to `/var/lib/filemanager/state.sqlite`, which is a writable volume so
+SQLite's sidecar files work and the index can persist; any other `-s` /
+`--state` path works too.
 
 `PUID` and `PGID` default to `65532:65532`:
 
@@ -132,6 +133,8 @@ services:
     volumes:
       - ./files:/data
       - ./state:/var/lib/filemanager
+    # Optional: enable the search index. Remove to use the bounded walk only.
+    command: ["--data", "/data", "--listen", "0.0.0.0:3001", "--state", "/state.sqlite"]
     restart: unless-stopped
 ```
 
