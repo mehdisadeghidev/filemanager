@@ -1,0 +1,173 @@
+<div align="center">
+
+# File Manager
+
+A fast, minimal, single-folder web file manager built with Rust and Topcoat.
+
+[![Build and Publish](https://github.com/mehdisadeghidev/filemanager/actions/workflows/build.yml/badge.svg)](https://github.com/mehdisadeghidev/filemanager/actions/workflows/build.yml)
+[![Rust](https://img.shields.io/badge/Rust-1.100%2B-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Topcoat](https://img.shields.io/badge/UI-Topcoat%200.12-6E56CF)](https://github.com/tokio-rs/topcoat)
+[![Container](https://img.shields.io/badge/GHCR-filemanager-2496ED?logo=docker&logoColor=white)](https://github.com/mehdisadeghidev/filemanager/pkgs/container/filemanager)
+
+</div>
+
+File Manager exposes one folder through a clean browser UI: browse, search,
+upload, download, copy, move, create folders, and delete. No login, database, or
+external assets. The whole application is a single Rust binary serving
+server-rendered HTML with a small amount of embedded vanilla JavaScript.
+
+## Features
+
+- **Single data folder** — pass `-d` / `--data`; every path is resolved inside
+  that folder and traversal attempts are rejected.
+- **Fast live search** — recursive search runs on every keystroke and returns
+  paths relative to the current folder. Results are capped at 500 matches.
+- **Uploads** — use the actions menu, right-click a folder or empty space, or
+  drop files anywhere on the page to upload into the current folder.
+  Multiple files are supported.
+- **Streaming downloads** — files are streamed with `Content-Length` and the
+  correct MIME type.
+- **Copy and move** — bulk copy/move for files and folders, including across
+  filesystems (falls back to copy + delete). The destination modal has folder
+  browsing, `Up` / `Home`, search across all folders, and inline folder
+  creation.
+- **Multi-select** — Cmd-click on macOS or Ctrl-click elsewhere to select
+  multiple items; the selection bar offers Copy, Move, Delete, and Clear.
+- **Context menu** — right-click a folder or background for Upload / New
+  folder; right-click an item for Copy / Move / Download / Delete.
+- **Folders and files** — create folders, delete items with confirmation, and
+  navigate with Home-rooted breadcrumbs.
+- **Polished UI** — toast notifications, light/dark color schemes, a compact
+  centered layout, and no frontend build step.
+- **Low overhead** — async I/O, streaming transfers, no sessions, no database.
+
+## Run
+
+Requires Rust 1.100 or newer (edition 2024).
+
+```sh
+cargo build --release
+./target/release/filemanager --data /srv/files --listen 127.0.0.1:3001
+```
+
+Open <http://127.0.0.1:3001>.
+
+Without flags, the current directory is exposed on `127.0.0.1:3001`.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-d`, `--data FOLDER` | current directory | Folder to expose. Only one folder is allowed. Also accepts `-d=FOLDER` / `--data=FOLDER`. |
+| `-l`, `--listen ADDR` | `127.0.0.1:3001` | Listen address. Also accepts `-l=ADDR` / `--listen=ADDR`. |
+| `-h`, `--help` | | Print usage. |
+
+## Docker
+
+Images are published to
+[`ghcr.io/mehdisadeghidev/filemanager`](https://github.com/mehdisadeghidev/filemanager/pkgs/container/filemanager)
+by the manually triggered **Build and Publish** workflow.
+
+```sh
+docker run -d --name filemanager \
+  -p 3001:3001 \
+  -e PUID=1000 -e PGID=1000 \
+  -v /srv/files:/data \
+  ghcr.io/mehdisadeghidev/filemanager
+```
+
+The container defaults to `--data /data --listen 0.0.0.0:3001`, with `/data`
+as a volume and port `3001` exposed.
+
+`PUID` and `PGID` default to `65532:65532`:
+
+- The entrypoint validates that both are numeric.
+- It creates the data directory if needed and changes the data root to
+  `PUID:PGID` (non-recursively, to avoid scanning large libraries on startup).
+- It starts the server through `su-exec` as `PUID:PGID`, so files and folders
+  created by the app inherit that ownership.
+- Custom container commands using `-d` / `--data` are parsed and the custom
+  data root is chowned as well.
+- Starting the container with an explicit Docker `user:` skips the entrypoint's
+  chown step; mount permissions must already match that user.
+
+### Docker Compose
+
+```yaml
+services:
+  filemanager:
+    image: ghcr.io/mehdisadeghidev/filemanager
+    ports:
+      - "3001:3001"
+    environment:
+      PUID: 1000
+      PGID: 1000
+    volumes:
+      - ./files:/data
+    restart: unless-stopped
+```
+
+## Using the UI
+
+- Click a folder to open it, or a file to download it.
+- **Search** filters the current folder recursively as you type. Clearing the
+  search returns to the normal listing.
+- **Multi-select** with Cmd-click (macOS) or Ctrl-click (other systems), then
+  use Copy, Move, or Delete from the floating selection bar.
+- **Right-click** an item to copy, move, download, or delete it. Right-click a
+  folder or empty background to upload files or create a folder there.
+- **Drop files** anywhere on the page to upload them to the current folder.
+- In the **Copy / Move** dialog, browse folders, use `Up` / `Home`, search all
+  folders, or click **New folder** to create a destination folder in place.
+
+All operations are confined to the configured data folder. The UI shows results
+as toast notifications.
+
+## HTTP endpoints
+
+The browser UI uses these embedded endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | HTML folder listing (`path`, optional `q`) |
+| `GET` | `/search` | JSON recursive search under `path` (`q`) |
+| `GET` | `/folders` | JSON immediate subfolders (`path`) or folder search (`q`) |
+| `POST` | `/folders` | Create folder at `path` with `name`; returns JSON |
+| `POST` | `/mkdir` | Create folder from the HTML form; redirects with toast |
+| `POST` | `/upload` | Multipart upload into `path` (`files` fields) |
+| `GET` | `/download` | Stream file at `path` |
+| `POST` | `/transfer` | Copy or move `src_paths` into `dst_dir` (`op=copy\|move`) |
+| `POST` | `/delete` | Delete `paths` |
+| `GET` | `/app.js`, `/style.css` | Embedded client assets |
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+Build the container locally:
+
+```sh
+docker build -f .deploy/Dockerfile -t filemanager .
+```
+
+CI lives in `.github/workflows/build.yml` and only runs on manual
+`workflow_dispatch`. It runs formatting, clippy, and tests, then builds and
+pushes the image tagged `latest` and a short commit SHA.
+
+### Project layout
+
+```text
+src/main.rs                 Server, handlers, view, CSS, and client JS
+.deploy/Dockerfile          Multi-stage Alpine build
+.deploy/entrypoint.sh       PUID/PGID privilege drop and data-dir setup
+.github/workflows/build.yml Manual test and image publish workflow
+Cargo.toml / Cargo.lock     Dependencies
+```
+
+## Security
+
+File Manager has no authentication. Run it on `127.0.0.1`, a trusted LAN, or
+behind an authenticating reverse proxy. Do not expose it directly to the public
+internet.
