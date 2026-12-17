@@ -155,19 +155,3 @@ docker build -f .deploy/Dockerfile -t filemanager .
 CI lives in `.github/workflows/build.yml` and only runs on manual
 `workflow_dispatch`. It runs formatting, clippy, and tests, then builds and
 pushes the image tagged `latest` and a short commit SHA.
-
-### Project layout
-
-```text
-src/main.rs                 Server, handlers, view, CSS, and client JS
-.deploy/Dockerfile          Multi-stage Alpine build
-.deploy/entrypoint.sh       PUID/PGID privilege drop and data-dir setup
-.github/workflows/build.yml Manual test and image publish workflow
-Cargo.toml / Cargo.lock     Dependencies
-```
-
-## Security
-
-File Manager has no authentication. Run it on `127.0.0.1`, a trusted LAN, or
-behind an authenticating reverse proxy. Do not expose it directly to the public
-internet.
