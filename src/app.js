@@ -62,7 +62,7 @@
   };
   const pathsOf = (targets) => targets.map((t) => t.dataset.rel);
   const labelOf = (targets) => targets.length === 1 ? targets[0].dataset.name : `${targets.length} items`;
-  const parentRel = (rel) => rel.split("/").slice(0, -1).join("");
+  const parentRel = (rel) => rel.split("/").slice(0, -1).join("/");
   const folderSearch = document.getElementById("folder-search");
   const pickerCurrent = document.getElementById("picker-current");
   const pickerUp = document.getElementById("picker-up");
@@ -668,8 +668,23 @@
       sortRows();
     });
   });
+  const renderParentRow = () => {
+    if (!path) return;
+    const tr = document.createElement("tr");
+    tr.className = "parent";
+    const td = document.createElement("td");
+    td.colSpan = 3;
+    const link = document.createElement("a");
+    link.href = listUrl(parentRel(path));
+    link.draggable = false;
+    link.textContent = "..";
+    td.append(link);
+    tr.append(td);
+    tbody.append(tr);
+  };
   const renderResults = (data) => {
     tbody.textContent = "";
+    renderParentRow();
     if (!data.entries.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");

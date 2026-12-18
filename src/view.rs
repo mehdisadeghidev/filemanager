@@ -206,6 +206,11 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                         </tr>
                     </thead>
                     <tbody>
+                        if let Some(parent) = parent {
+                            <tr class="parent">
+                                <td colspan="3"><a href=(list_url(&parent)) draggable="false">".."</a></td>
+                            </tr>
+                        }
                         if empty {
                             <tr><td colspan="3" class="empty">
                                 if searching {
