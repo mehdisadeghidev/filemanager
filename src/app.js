@@ -599,6 +599,7 @@
   const tbody = document.querySelector("tbody");
   const listUrl = (rel) => rel ? `/?${new URLSearchParams({ path: rel })}` : "/";
   const downloadUrl = (rel) => `/download?${new URLSearchParams({ path: rel })}`;
+  const previewUrl = (rel) => `/?${new URLSearchParams({ preview: rel })}`;
   const sortHeaders = Array.from(document.querySelectorAll("th[data-sort]"));
   let sortKey = null;
   let sortDir = null;
@@ -690,7 +691,8 @@
         tr.dataset.order = String(index++);
         const nameTd = document.createElement("td");
         const link = document.createElement("a");
-        link.href = entry.is_dir ? listUrl(entry.rel) : downloadUrl(entry.rel);
+        link.href = entry.is_dir ? listUrl(entry.rel) : previewUrl(entry.rel);
+        link.draggable = true;
         const label = searchInput.value.trim() ? entry.rel : entry.name;
         link.textContent = label + (entry.is_dir ? "/" : "");
         nameTd.append(link);
@@ -754,11 +756,13 @@
       liveSearch();
     }, 250);
   };
-  searchInput.addEventListener("input", scheduleSearch);
-  document.querySelector("form.search").addEventListener("submit", (event) => {
-    event.preventDefault();
-    liveSearch();
-  });
+  if (searchInput) {
+    searchInput.addEventListener("input", scheduleSearch);
+    document.querySelector("form.search").addEventListener("submit", (event) => {
+      event.preventDefault();
+      liveSearch();
+    });
+  }
 
   const endDrag = (active) => {
     if (!drag) return;
@@ -802,7 +806,7 @@
     if (
       !tr &&
       target.closest?.(
-        "input, textarea, select, button, summary, a, label, dialog, .ctx, .selection-bar, .top-menu, .toast",
+        "input, textarea, select, button, summary, a, label, dialog, .ctx, .selection-bar, .top-menu, .toast, .preview",
       )
     ) {
       return;
@@ -857,7 +861,7 @@
     e.stopPropagation();
   }, true);
   document.addEventListener("contextmenu", (e) => {
-    if (e.target.closest("input, select, textarea, dialog")) return;
+    if (e.target.closest("input, select, textarea, dialog, .preview")) return;
     e.preventDefault();
     row = e.target.closest("tr.item");
     if (!row || !selected.has(row.dataset.rel)) {

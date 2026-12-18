@@ -7,7 +7,9 @@ use crate::{
     disk::Storage,
     entries::Entry,
     format::human_size,
-    urls::{download_url, list_url},
+    paths::parent_of,
+    preview::{PREVIEW_LIMIT, Preview, PreviewKind},
+    urls::{download_url, list_url, preview_url},
 };
 
 pub struct Crumb {
@@ -24,6 +26,7 @@ pub struct Listing {
     pub err: Option<String>,
     pub index_enabled: bool,
     pub storage: Option<Storage>,
+    pub preview: Option<Preview>,
 }
 
 pub fn page(cx: &Cx, listing: Listing) -> impl View {
@@ -36,9 +39,12 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
         err,
         index_enabled,
         storage,
+        preview,
     } = listing;
+    let previewing = preview.is_some();
     let searching = !query.is_empty();
     let empty = entries.is_empty();
+    let parent = (!path.is_empty()).then(|| parent_of(&path).to_string());
 
     view! {
         <!DOCTYPE html>
@@ -97,15 +103,100 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                             <a href=(crumb.url.clone())>(crumb.label.clone())</a>
                         }
                     </div>
-                    <form class="search" action="/" method="get">
-                        <input type="hidden" name="path" value=(path.clone())>
-                        <input type="search" name="q" value=(query.clone()) placeholder="Search…" aria-label="Search files">
-                    </form>
+                    if !previewing {
+                        <form class="search" action="/" method="get">
+                            <input type="hidden" name="path" value=(path.clone())>
+                            <input type="search" name="q" value=(query.clone()) placeholder="Search…" aria-label="Search files">
+                        </form>
+                    }
                 </div>
                 <form id="upload-form" hidden="" action="/upload" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="path" value=(path.clone())>
                     <input id="upload-input" type="file" name="files" multiple="">
                 </form>
+                if let Some(preview) = preview {
+                    <section class="preview" aria-label="File preview">
+                        <header class="preview-head">
+                            <a class="icon-btn" href=(preview.parent_url.clone()) aria-label="Back to folder" title="Back to folder">
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M10 3 5 8l5 5"></path>
+                                </svg>
+                            </a>
+                            <div class="preview-title">
+                                <h2 title=(preview.rel.clone())>(preview.name.clone())</h2>
+                                <span class="preview-meta">(format!("{} · {}", preview.size, preview.age))</span>
+                            </div>
+                            <div class="preview-actions">
+                                if preview.can_open_raw() {
+                                    <a class="icon-btn" href=(preview.raw_url.clone()) target="_blank" rel="noopener" aria-label="Open in new tab" title="Open in new tab">
+                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M6 3h7v7"></path>
+                                            <path d="M13 3 7.5 8.5"></path>
+                                            <path d="M12 9.5V13H3V4h3.5"></path>
+                                        </svg>
+                                    </a>
+                                }
+                                <a class="icon-btn" href=(preview.download_url.clone()) aria-label="Download" title="Download">
+                                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M8 2v8"></path>
+                                        <path d="m4.5 7 3.5 3.5L11.5 7"></path>
+                                        <path d="M2.5 13h11"></path>
+                                    </svg>
+                                </a>
+                            </div>
+                        </header>
+                        if matches!(&preview.kind, PreviewKind::Text { truncated: true, .. }) {
+                            <div class="preview-note">
+                                (format!("Preview truncated at {}. Download the file to see all of it.", human_size(PREVIEW_LIMIT)))
+                            </div>
+                        }
+                        <div class="preview-body">
+                            match &preview.kind {
+                                PreviewKind::Image => {
+                                    <div class="preview-media">
+                                        <img src=(preview.raw_url.clone()) alt=(preview.name.clone())>
+                                    </div>
+                                }
+                                PreviewKind::Pdf => {
+                                    <iframe class="preview-pdf" src=(preview.raw_url.clone()) title=(preview.name.clone())></iframe>
+                                }
+                                PreviewKind::Video => {
+                                    <div class="preview-media">
+                                        <video controls="" preload="metadata" src=(preview.raw_url.clone())></video>
+                                    </div>
+                                }
+                                PreviewKind::Audio => {
+                                    <div class="preview-media">
+                                        <audio controls="" preload="metadata" src=(preview.raw_url.clone())></audio>
+                                    </div>
+                                }
+                                PreviewKind::Text { content, .. } => {
+                                    if content.is_empty() {
+                                        <p class="preview-empty">"This file is empty."</p>
+                                    } else {
+                                        <pre class="preview-code"><code>
+                                            for line in content.lines() {
+                                                <span class="code-line">(line)</span>
+                                            }
+                                        </code></pre>
+                                    }
+                                }
+                                PreviewKind::Unsupported => {
+                                    <div class="preview-unsupported">
+                                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M6 2h8l4 4v16H6z"></path>
+                                            <path d="M14 2v4h4"></path>
+                                            <path d="M9 12h6"></path>
+                                            <path d="M9 16h4"></path>
+                                        </svg>
+                                        <p>"Preview not supported for this file type."</p>
+                                        <a class="preview-download" href=(preview.download_url.clone())>"Download"</a>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    </section>
+                } else {
                 <table>
                     <thead>
                         <tr>
@@ -141,7 +232,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                                     if entry.is_dir {
                                         <a href=(list_url(&entry.rel))>(label.clone()) "/"</a>
                                     } else {
-                                        <a href=(download_url(&entry.rel))>(label.clone())</a>
+                                        <a href=(preview_url(&entry.rel)) draggable="true">(label.clone())</a>
                                     }
                                 </td>
                                 <td class="size">(entry.size.clone())</td>
@@ -150,6 +241,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                         }
                     </tbody>
                 </table>
+                }
             </div>
             <div id="selection-bar" class="selection-bar" hidden="">
                 <span id="selection-count"></span>

@@ -25,3 +25,22 @@ pub fn flash_url(path: &str, key: &str, message: &str) -> String {
 pub fn download_url(path: &str) -> String {
     format!("/download?{}", encoded(&[("path", path)]))
 }
+
+pub fn raw_url(path: &str) -> String {
+    format!("/raw?{}", encoded(&[("path", path)]))
+}
+
+pub fn preview_url(path: &str) -> String {
+    format!("/?{}", encoded(&[("preview", path)]))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_encode_paths() {
+        assert_eq!(preview_url("a b.txt"), "/?preview=a+b.txt");
+        assert_eq!(raw_url("a/b c.png"), "/raw?path=a%2Fb+c.png");
+        assert_eq!(list_url(""), "/");
+    }
+}

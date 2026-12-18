@@ -13,6 +13,7 @@ mod folders;
 mod format;
 mod home;
 mod paths;
+mod preview;
 mod reindex;
 mod rename;
 mod search;
@@ -57,6 +58,7 @@ fn main() -> ExitCode {
         .route(upload::upload_chunk)
         .route(upload::cancel_upload)
         .route(download::download)
+        .route(download::raw)
         .route(transfer::transfer)
         .route(extract::extract)
         .route(compress::compress)

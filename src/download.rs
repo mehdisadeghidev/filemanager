@@ -33,6 +33,15 @@ struct DownloadQuery {
 
 #[route(GET "/download")]
 pub async fn download(cx: &Cx, Form(query): Form<DownloadQuery>) -> Result<Response> {
+    serve(cx, query, true).await
+}
+
+#[route(GET "/raw")]
+pub async fn raw(cx: &Cx, Form(query): Form<DownloadQuery>) -> Result<Response> {
+    serve(cx, query, false).await
+}
+
+async fn serve(cx: &Cx, query: DownloadQuery, attachment: bool) -> Result<Response> {
     let app = context::<App>(cx);
     if app.is_internal_rel(&query.path) {
         return Err(not_found().into());
@@ -54,7 +63,8 @@ pub async fn download(cx: &Cx, Form(query): Form<DownloadQuery>) -> Result<Respo
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "download".to_string());
     let disposition = format!(
-        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        "{}; filename=\"{}\"; filename*=UTF-8''{}",
+        if attachment { "attachment" } else { "inline" },
         header_name_fallback(&name),
         utf8_percent_encode(&name, DISPOSITION_ENCODE)
     );
@@ -63,16 +73,45 @@ pub async fn download(cx: &Cx, Form(query): Form<DownloadQuery>) -> Result<Respo
         .map_ok(Frame::<topcoat::router::request::Bytes>::data);
     let mut response = Response::new(Body::new(StreamBody::new(stream)));
     let headers = response.headers_mut();
-    let content_type = mime_guess::from_path(&file_path)
+    let mime = mime_guess::from_path(&file_path)
         .first_raw()
-        .and_then(|mime| HeaderValue::from_str(mime).ok())
-        .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream"));
+        .unwrap_or("application/octet-stream");
+    let content_type = if mime.starts_with("text/")
+        || matches!(
+            mime,
+            "application/json" | "application/javascript" | "application/xml"
+        ) {
+        format!("{mime}; charset=utf-8")
+    } else {
+        mime.to_string()
+    };
+    let content_type = HeaderValue::from_str(&content_type)
+        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
     headers.insert(CONTENT_TYPE, content_type);
     headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
     if let Ok(value) = HeaderValue::from_str(&disposition) {
         headers.insert(CONTENT_DISPOSITION, value);
     }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        topcoat::router::HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    if !attachment
+        && matches!(
+            mime,
+            "text/html"
+                | "application/xhtml+xml"
+                | "image/svg+xml"
+                | "text/xml"
+                | "application/xml"
+        )
+    {
+        headers.insert(
+            topcoat::router::HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static("sandbox"),
+        );
+    }
     Ok(response)
 }
 

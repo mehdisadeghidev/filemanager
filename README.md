@@ -37,6 +37,10 @@ SQLite search index.
   bytes already transferred.
 - **Streaming downloads** — files are streamed with `Content-Length` and the
   correct MIME type.
+- **File preview** — click a file to replace the table with a GitHub-style
+  preview box: images, PDFs, audio, video, and UTF-8 text/code (with line
+  numbers) render inline, while other binary files show a clear "not supported"
+  state. The header provides back, open-in-new-tab, and download actions.
 - **Copy, move, and rename** — bulk copy/move for files and folders, including
   across filesystems (falls back to copy + delete), plus single-item rename.
   The destination modal has folder browsing, `Up` / `Home`, search across all
@@ -158,7 +162,8 @@ services:
 
 ## Using the UI
 
-- Click a folder to open it, or a file to download it.
+- Click a folder to open it, or a file to preview it inline. Use the preview
+  header to go back, open the raw file in a new tab, or download it.
 - **Search** filters the current folder recursively as you type (debounced).
   Clearing the search returns to the normal listing. In indexed mode it reads
   the SQLite state; otherwise it returns bounded partial results.
@@ -184,7 +189,7 @@ The browser UI uses these embedded endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/` | HTML folder listing (`path`, optional `q`) |
+| `GET` | `/` | HTML folder listing (`path`, optional `q`, `preview` file) |
 | `GET` | `/search` | JSON search under `path` (`q`); indexed when `--state` is set |
 | `GET` | `/folders` | JSON immediate subfolders (`path`) or indexed/bounded folder search (`q`) |
 | `POST` | `/folders` | Create folder at `path` with `name`; returns JSON |
@@ -193,7 +198,8 @@ The browser UI uses these embedded endpoints:
 | `POST` | `/upload` | Multipart upload into `path` (`files` fields); redirects, or returns JSON when `Accept: application/json` |
 | `POST` | `/upload/chunk` | Append a resumable upload chunk (`upload_id`, `path`, `name`, `index`, `offset`, `last`, `chunk`) |
 | `POST` | `/upload/cancel` | Remove temporary chunks for `upload_id` under `path` |
-| `GET` | `/download` | Stream file at `path` |
+| `GET` | `/download` | Stream file at `path` as an attachment |
+| `GET` | `/raw` | Stream file at `path` inline for preview |
 | `POST` | `/transfer` | Copy or move `src_paths` into `dst_dir` (`op=copy\|move`) |
 | `POST` | `/extract` | Extract the archive at `path` into `dst_dir` (`password` optional); returns JSON |
 | `POST` | `/compress` | Compress `paths` into `dst_dir` using `format` (`zip\|7z\|tar\|tar.gz`); returns JSON |
