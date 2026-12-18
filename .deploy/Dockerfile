@@ -7,6 +7,7 @@ RUN mkdir -p src && echo 'fn main() {}' > src/main.rs \
  && cargo build --release --locked \
  && rm -rf src
 COPY src ./src
+COPY assets ./assets
 # COPY preserves the checkout's mtimes, which can predate the stub build above and make cargo
 # treat the crate as fresh, shipping the stub. Touch to force the rebuild, then assert that a real
 # binary came out.
