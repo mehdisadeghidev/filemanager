@@ -35,7 +35,12 @@ pub async fn home(cx: &Cx, query: Option<Form<ListQuery>>) -> Result<impl View> 
         err,
         preview,
     } = query.map(|Form(query)| query).unwrap_or_default();
-    let preview_rel = preview.filter(|rel| !rel.is_empty());
+    let q = q.unwrap_or_default().trim().to_string();
+    let preview_rel = if q.is_empty() {
+        preview.filter(|rel| !rel.is_empty())
+    } else {
+        None
+    };
     let rel_path = preview_rel
         .as_deref()
         .map(parent_of)
@@ -51,11 +56,6 @@ pub async fn home(cx: &Cx, query: Option<Form<ListQuery>>) -> Result<impl View> 
     let preview = match preview_rel.as_deref() {
         Some(rel) => Some(preview::load(app, rel).await.map_err(|_| not_found())?),
         None => None,
-    };
-    let q = if preview.is_some() {
-        String::new()
-    } else {
-        q.unwrap_or_default().trim().to_string()
     };
     let (mut entries, _) = if preview.is_some() {
         (Vec::new(), false)

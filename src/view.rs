@@ -42,7 +42,6 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
         storage,
         preview,
     } = listing;
-    let previewing = preview.is_some();
     let searching = !query.is_empty();
     let empty = entries.is_empty();
     let parent = (!path.is_empty()).then(|| parent_of(&path).to_string());
@@ -104,12 +103,10 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                             <a href=(crumb.url.clone())>(crumb.label.clone())</a>
                         }
                     </div>
-                    if !previewing {
-                        <form class="search" action="/" method="get">
-                            <input type="hidden" name="path" value=(path.clone())>
-                            <input type="search" name="q" value=(query.clone()) placeholder="Search…" aria-label="Search files">
-                        </form>
-                    }
+                    <form class="search" action="/" method="get">
+                        <input type="hidden" name="path" value=(path.clone())>
+                        <input type="search" name="q" value=(query.clone()) placeholder="Search…" aria-label="Search files">
+                    </form>
                 </div>
                 <form id="upload-form" hidden="" action="/upload" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="path" value=(path.clone())>
@@ -218,6 +215,16 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                             }
                         </div>
                     </section>
+                    <table class="search-results" hidden="">
+                        <thead>
+                            <tr>
+                                <th data-sort="name" aria-sort="none"><button type="button" class="sort">"Name"</button></th>
+                                <th data-sort="size" aria-sort="none"><button type="button" class="sort">"Size"</button></th>
+                                <th class="hide-sm" data-sort="modified" aria-sort="none"><button type="button" class="sort">"Modified"</button></th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
                 } else {
                 <table>
                     <thead>

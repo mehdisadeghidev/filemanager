@@ -616,6 +616,14 @@
 
   const searchInput = document.querySelector('form.search input[name="q"]');
   const tbody = document.querySelector("tbody");
+  const previewEl = document.querySelector(".preview");
+  const searchResultsTable = document.querySelector("table.search-results");
+  const syncSearchView = () => {
+    if (!previewEl) return;
+    const active = !!searchInput.value.trim();
+    previewEl.hidden = active;
+    if (searchResultsTable) searchResultsTable.hidden = !active;
+  };
   const listUrl = (rel) => rel ? `/?${new URLSearchParams({ path: rel })}` : "/";
   const downloadUrl = (rel) => `/download?${new URLSearchParams({ path: rel })}`;
   const previewUrl = (rel) => `/?${new URLSearchParams({ preview: rel })}`;
@@ -765,6 +773,7 @@
     row = null;
     syncSelection();
     hide();
+    syncSearchView();
   };
   let searchSeq = 0;
   let searchAbort = null;
