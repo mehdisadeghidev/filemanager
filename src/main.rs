@@ -11,7 +11,9 @@ mod entries;
 mod extract;
 mod folders;
 mod format;
+mod highlight;
 mod home;
+mod markdown;
 mod paths;
 mod preview;
 mod reindex;
@@ -51,6 +53,7 @@ fn main() -> ExitCode {
         .page(home::home)
         .route(assets::stylesheet)
         .route(assets::javascript)
+        .route(assets::font)
         .route(create::mkdir)
         .route(create::create)
         .route(delete::delete)

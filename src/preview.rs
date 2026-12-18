@@ -30,6 +30,7 @@ pub struct Preview {
     pub raw_url: String,
     pub download_url: String,
     pub kind: PreviewKind,
+    pub markdown: Option<String>,
 }
 
 impl Preview {
@@ -65,6 +66,12 @@ pub async fn load(app: &App, rel: &str) -> Result<Preview, String> {
             }
         }
     };
+    let markdown = match &kind {
+        PreviewKind::Text { content, .. } if crate::markdown::is_markdown(&name) => {
+            Some(crate::markdown::render(content, rel))
+        }
+        _ => None,
+    };
     Ok(Preview {
         rel: rel.to_string(),
         name,
@@ -74,6 +81,7 @@ pub async fn load(app: &App, rel: &str) -> Result<Preview, String> {
         raw_url: raw_url(rel),
         download_url: download_url(rel),
         kind,
+        markdown,
     })
 }
 

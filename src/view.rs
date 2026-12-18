@@ -1,12 +1,13 @@
 use topcoat::{
     context::Cx,
-    view::{View, view},
+    view::{Unescaped, View, view},
 };
 
 use crate::{
     disk::Storage,
     entries::Entry,
     format::human_size,
+    highlight,
     paths::parent_of,
     preview::{PREVIEW_LIMIT, Preview, PreviewKind},
     urls::{download_url, list_url, preview_url},
@@ -127,6 +128,9 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                                 <span class="preview-meta">(format!("{} · {}", preview.size, preview.age))</span>
                             </div>
                             <div class="preview-actions">
+                                if preview.markdown.is_some() {
+                                    <button type="button" class="preview-toggle" id="md-toggle" aria-pressed="false" title="Render markdown">"Preview"</button>
+                                }
                                 if preview.can_open_raw() {
                                     <a class="icon-btn" href=(preview.raw_url.clone()) target="_blank" rel="noopener" aria-label="Open in new tab" title="Open in new tab">
                                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -173,12 +177,30 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                                 PreviewKind::Text { content, .. } => {
                                     if content.is_empty() {
                                         <p class="preview-empty">"This file is empty."</p>
+                                    } else if let Some(code) = highlight::lines(content, &preview.name) {
+                                        <pre class="preview-code"><code>
+                                            for line in code {
+                                                <span class="code-line">
+                                                    for token in line {
+                                                        let class = token.kind.class();
+                                                        if let Some(class) = class {
+                                                            <span class=(class)>(token.text)</span>
+                                                        } else {
+                                                            (token.text)
+                                                        }
+                                                    }
+                                                </span>
+                                            }
+                                        </code></pre>
                                     } else {
                                         <pre class="preview-code"><code>
                                             for line in content.lines() {
                                                 <span class="code-line">(line)</span>
                                             }
                                         </code></pre>
+                                    }
+                                    if let Some(html) = &preview.markdown {
+                                        <div class="preview-markdown" hidden="">(Unescaped::new_unchecked(html.clone()))</div>
                                     }
                                 }
                                 PreviewKind::Unsupported => {

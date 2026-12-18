@@ -1104,6 +1104,22 @@
     setTimeout(() => dismissToast(toast), 4000);
   });
 
+  const mdToggle = document.getElementById("md-toggle");
+  if (mdToggle) {
+    const preview = mdToggle.closest(".preview");
+    const raw = preview.querySelector(".preview-code");
+    const rendered = preview.querySelector(".preview-markdown");
+    mdToggle.addEventListener("click", () => {
+      if (!raw || !rendered) return;
+      const showRendered = rendered.hidden;
+      raw.hidden = showRendered;
+      rendered.hidden = !showRendered;
+      mdToggle.textContent = showRendered ? "Raw" : "Preview";
+      mdToggle.title = showRendered ? "View raw text" : "Render markdown";
+      mdToggle.setAttribute("aria-pressed", String(showRendered));
+    });
+  }
+
   const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
   let dragDepth = 0;
   window.addEventListener("dragenter", (e) => {

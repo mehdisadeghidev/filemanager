@@ -40,7 +40,9 @@ SQLite search index.
 - **File preview** — click a file to replace the table with a GitHub-style
   preview box: images, PDFs, audio, video, and UTF-8 text/code (with line
   numbers) render inline, while other binary files show a clear "not supported"
-  state. The header provides back, open-in-new-tab, and download actions.
+  state. Markdown files have a Preview/Raw toggle in the header to switch
+  between rendered Markdown and raw text in the same preview layout. The header
+  provides back, open-in-new-tab, and download actions.
 - **Copy, move, and rename** — bulk copy/move for files and folders, including
   across filesystems (falls back to copy + delete), plus single-item rename.
   The destination modal has folder browsing, `Up` / `Home`, search across all
