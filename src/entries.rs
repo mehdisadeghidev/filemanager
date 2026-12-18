@@ -5,7 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -14,7 +14,7 @@ use tokio::fs::read_dir;
 use crate::{
     app::App,
     format::{human_age, human_size},
-    paths::join_rel,
+    paths::{is_temp_name, join_rel},
     state::walk_semaphore,
 };
 
@@ -25,6 +25,11 @@ pub struct Entry {
     pub rel: String,
     pub size: String,
     pub age: String,
+    pub archive: bool,
+    #[serde(skip)]
+    pub size_bytes: Option<u64>,
+    #[serde(skip)]
+    pub modified_ms: Option<u64>,
 }
 
 pub const SEARCH_LIMIT: usize = 500;
@@ -41,7 +46,7 @@ pub(crate) async fn list_entries(
     let mut reader = read_dir(dir).await?;
     while let Some(entry) = reader.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".fm-upload-") {
+        if is_temp_name(&name) {
             continue;
         }
         let rel = join_rel(rel_path, &name);
@@ -51,14 +56,19 @@ pub(crate) async fn list_entries(
         let Ok(metadata) = entry.metadata().await else {
             continue;
         };
+        let is_dir = metadata.is_dir();
+        let modified = metadata.modified().ok();
         entries.push(Entry {
-            is_dir: metadata.is_dir(),
-            size: if metadata.is_dir() {
+            is_dir,
+            size: if is_dir {
                 "—".to_string()
             } else {
                 human_size(metadata.len())
             },
-            age: human_age(metadata.modified().ok()),
+            age: human_age(modified),
+            archive: !is_dir && crate::extract::is_archive_name(&name),
+            size_bytes: (!is_dir).then_some(metadata.len()),
+            modified_ms: unix_ms(modified),
             rel,
             name,
         });
@@ -141,7 +151,7 @@ fn scan_dir(
         };
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(".fm-upload-") {
+        if is_temp_name(&name) {
             continue;
         }
         let Ok(file_type) = entry.file_type() else {
@@ -162,13 +172,18 @@ fn scan_dir(
         if !matched {
             continue;
         }
+        let archive = !is_dir && crate::extract::is_archive_name(&name);
         entries.push(Entry {
             name: name.into_owned(),
             is_dir,
             rel: join_rel(ctx.prefix, &child_rel),
             size: "—".to_string(),
             age: "—".to_string(),
+            archive,
+            size_bytes: None,
+            modified_ms: None,
         });
+
         if entries.len() >= SEARCH_LIMIT {
             ctx.truncated.store(true, Ordering::Relaxed);
             ctx.stop.store(true, Ordering::Relaxed);
@@ -287,6 +302,11 @@ pub async fn query_entries(
 
 pub fn sort_entries(entries: &mut [Entry]) {
     entries.sort_by_cached_key(|a| (!a.is_dir, a.name.to_lowercase(), a.name.clone()));
+}
+
+fn unix_ms(time: Option<SystemTime>) -> Option<u64> {
+    let duration = time?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(duration.as_millis()).ok()
 }
 
 pub fn contains_ignore_case(haystack: &str, needle: &str, needle_lower: &str) -> bool {

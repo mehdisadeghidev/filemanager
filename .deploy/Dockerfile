@@ -15,7 +15,7 @@ RUN find src -name '*.rs' -exec touch {} + \
  && test -s target/release/filemanager
 
 FROM alpine:3.22
-RUN apk add --no-cache su-exec \
+RUN apk add --no-cache su-exec 7zip unzip libarchive-tools \
  && mkdir -p /data /var/lib/filemanager \
  && chown 65532:65532 /data /var/lib/filemanager \
  && ln -s /var/lib/filemanager/state.sqlite /state.sqlite

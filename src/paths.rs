@@ -15,6 +15,11 @@ pub fn safe_join(base: &FsPath, rel: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+/// Names used for in-progress uploads and extractions, hidden from listings.
+pub fn is_temp_name(name: &str) -> bool {
+    name.starts_with(".fm-upload-") || name.starts_with(".fm-extract-")
+}
+
 /// True for a single normal path component (no separators, `.` or `..`).
 pub fn valid_name(name: &str) -> bool {
     let mut components = FsPath::new(name).components();

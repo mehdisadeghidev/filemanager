@@ -12,8 +12,8 @@ A fast, minimal, single-folder web file manager built with Rust and Topcoat.
 </div>
 
 File Manager exposes one folder through a clean browser UI: browse, search,
-upload, download, copy, move, create folders, and delete. No login or external
-assets. The whole application is a single Rust binary serving server-rendered
+upload, download, copy, move, rename, create folders, and delete. No login or
+external assets. The whole application is a single Rust binary serving server-rendered
 HTML with a small amount of embedded vanilla JavaScript, plus an optional
 SQLite search index.
 
@@ -33,14 +33,28 @@ SQLite search index.
   bytes already transferred.
 - **Streaming downloads** — files are streamed with `Content-Length` and the
   correct MIME type.
-- **Copy and move** — bulk copy/move for files and folders, including across
-  filesystems (falls back to copy + delete). The destination modal has folder
-  browsing, `Up` / `Home`, search across all folders, and inline folder
-  creation.
-- **Multi-select** — Cmd-click on macOS or Ctrl-click elsewhere to select
-  multiple items; the selection bar offers Copy, Move, Delete, and Clear.
+- **Copy, move, and rename** — bulk copy/move for files and folders, including
+  across filesystems (falls back to copy + delete), plus single-item rename.
+  The destination modal has folder browsing, `Up` / `Home`, search across all
+  folders, and inline folder creation.
+- **Archive extraction** — right-click a ZIP, RAR, 7z, TAR, or other compressed
+  file and choose **Extract…**. Pick a destination with the same folder browser
+  (or create a new folder there), and enter a password if the archive needs one.
+  The container image includes `7zip`, `unzip`, and `libarchive-tools`; on a
+  bare host, install `7zip` for widest format coverage (ZIP and RAR fall back to
+  `unzip` and `unrar`).
+- **Sortable columns** — click Name, Size, or Modified to sort ascending,
+  descending, or restore the default order.
+- **Compress** — right-click any file, folder, or selection and choose
+  **Compress** → `ZIP`, `7z`, `TAR`, or `TAR.GZ` to create an archive alongside
+  the items. The selection bar has the same format dropdown. Existing names
+  are never overwritten: `name (2).zip` and so on are used.
+- **Multi-select** — Cmd-click on macOS, Ctrl-click elsewhere, or drag a
+  selection box across rows to add multiple items; the selection bar offers
+  Copy, Move, Compress, Delete, and Clear.
 - **Context menu** — right-click a folder or background for Upload / New
-  folder; right-click an item for Copy / Move / Download / Delete.
+  folder; right-click an item for Copy / Move / Rename / Extract / Compress /
+  Download / Delete.
 - **Folders and files** — create folders, delete items with confirmation, and
   navigate with Home-rooted breadcrumbs.
 - **Polished UI** — toast notifications, light/dark color schemes, a compact
@@ -74,8 +88,8 @@ When `--state FILE` is set, the first start scans the data folder once in the
 background (one sequential walker, batched SQLite transactions, names/paths
 only, no file-content reads or per-file stats) and reuses that database on
 later restarts instead of scanning again. Uploads, folder creation, deletes,
-copies, and moves update the index immediately. If the data folder stored in the
-database changes, the index is rebuilt for the new root. External filesystem
+copies, moves, and renames update the index immediately. If the data folder
+stored in the database changes, the index is rebuilt for the new root. External filesystem
 changes are not watched: use the **Rebuild index** action in the top menu (or
 delete the state file and restart) to trigger a full background rebuild.
 
@@ -144,10 +158,15 @@ services:
 - **Search** filters the current folder recursively as you type (debounced).
   Clearing the search returns to the normal listing. In indexed mode it reads
   the SQLite state; otherwise it returns bounded partial results.
-- **Multi-select** with Cmd-click (macOS) or Ctrl-click (other systems), then
-  use Copy, Move, or Delete from the floating selection bar.
-- **Right-click** an item to copy, move, download, or delete it. Right-click a
-  folder or empty background to upload files or create a folder there.
+- **Multi-select** with Cmd-click (macOS), Ctrl-click (other systems), or
+  drag a selection box from anywhere across file rows, then use Copy, Move,
+  Compress, or Delete from the floating selection bar.
+- **Compress** from the context menu or the selection bar format dropdown to
+  create a `ZIP`, `7z`, `TAR`, or `TAR.GZ` archive in the current folder (or
+  alongside the right-clicked item when searching).
+- **Right-click** an item to copy, move, rename, extract, compress, download,
+  or delete it. Right-click a folder or empty background to upload files or
+  create a folder there.
 - **Drop files** anywhere on the page to upload them to the current folder.
 - In the **Copy / Move** dialog, browse folders, use `Up` / `Home`, search all
   folders, or click **New folder** to create a destination folder in place.
@@ -172,6 +191,9 @@ The browser UI uses these embedded endpoints:
 | `POST` | `/upload/cancel` | Remove temporary chunks for `upload_id` under `path` |
 | `GET` | `/download` | Stream file at `path` |
 | `POST` | `/transfer` | Copy or move `src_paths` into `dst_dir` (`op=copy\|move`) |
+| `POST` | `/extract` | Extract the archive at `path` into `dst_dir` (`password` optional); returns JSON |
+| `POST` | `/compress` | Compress `paths` into `dst_dir` using `format` (`zip\|7z\|tar\|tar.gz`); returns JSON |
+| `POST` | `/rename` | Rename the item at `path` to `name`; redirects with toast |
 | `POST` | `/delete` | Delete `paths` |
 | `GET` | `/app.js`, `/style.css` | Embedded client assets |
 

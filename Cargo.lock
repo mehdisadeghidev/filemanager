@@ -292,6 +292,7 @@ dependencies = [
  "futures-util",
  "http-body",
  "http-body-util",
+ "libc",
  "mime_guess",
  "percent-encoding",
  "rusqlite",

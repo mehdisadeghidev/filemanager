@@ -4,7 +4,9 @@ use topcoat::{
 };
 
 use crate::{
+    disk::Storage,
     entries::Entry,
+    format::human_size,
     urls::{download_url, list_url},
 };
 
@@ -21,6 +23,7 @@ pub struct Listing {
     pub ok: Option<String>,
     pub err: Option<String>,
     pub index_enabled: bool,
+    pub storage: Option<Storage>,
 }
 
 pub fn page(cx: &Cx, listing: Listing) -> impl View {
@@ -32,6 +35,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
         ok,
         err,
         index_enabled,
+        storage,
     } = listing;
     let searching = !query.is_empty();
     let empty = entries.is_empty();
@@ -66,6 +70,16 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                         </div>
                     </details>
                 </header>
+                if let Some(storage) = storage {
+                    let percent = storage.percent();
+                    <div class="storage" role="group" aria-label="Disk storage">
+                        <div class="storage-row">
+                            <span>(format!("{} used of {}", human_size(storage.used_bytes), human_size(storage.total_bytes)))</span>
+                            <span>(format!("{percent}%"))</span>
+                        </div>
+                        <progress max="100" value=(percent.to_string()) aria-label="Disk usage"></progress>
+                    </div>
+                }
                 <div class="toasts" id="toasts" aria-live="polite">
                     if let Some(message) = ok {
                         <div class="toast ok" role="status">(message)</div>
@@ -95,9 +109,9 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                 <table>
                     <thead>
                         <tr>
-                            <th>"Name"</th>
-                            <th>"Size"</th>
-                            <th class="hide-sm">"Modified"</th>
+                            <th data-sort="name" aria-sort="none"><button type="button" class="sort">"Name"</button></th>
+                            <th data-sort="size" aria-sort="none"><button type="button" class="sort">"Size"</button></th>
+                            <th class="hide-sm" data-sort="modified" aria-sort="none"><button type="button" class="sort">"Modified"</button></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -110,14 +124,18 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                                 }
                             </td></tr>
                         }
-                        for entry in entries {
+                        for (index, entry) in entries.iter().enumerate() {
                             let label = if searching { entry.rel.clone() } else { entry.name.clone() };
                             <tr
                                 class="item"
                                 data-rel=(entry.rel.clone())
                                 data-name=(entry.name.clone())
                                 data-dir=(if entry.is_dir { "true" } else { "false" })
+                                data-archive=(if entry.archive { "true" } else { "false" })
                                 data-download=(if entry.is_dir { String::new() } else { download_url(&entry.rel) })
+                                data-size=(entry.size_bytes.map(|bytes| bytes.to_string()).unwrap_or_default())
+                                data-mtime=(entry.modified_ms.map(|ms| ms.to_string()).unwrap_or_default())
+                                data-order=(index)
                             >
                                 <td>
                                     if entry.is_dir {
@@ -135,16 +153,36 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
             </div>
             <div id="selection-bar" class="selection-bar" hidden="">
                 <span id="selection-count"></span>
+                <div class="bar-menu" id="bar-compress">
+                    <button type="button" id="bar-compress-btn">"Compress ▾"</button>
+                    <div class="bar-sub" id="bar-compress-formats" hidden="">
+                        <button type="button" data-compress="zip">"ZIP (.zip)"</button>
+                        <button type="button" data-compress="7z">"7z (.7z)"</button>
+                        <button type="button" data-compress="tar">"TAR (.tar)"</button>
+                        <button type="button" data-compress="tar.gz">"TAR.GZ (.tar.gz)"</button>
+                    </div>
+                </div>
                 <button type="button" data-bulk="copy">"Copy"</button>
                 <button type="button" data-bulk="move">"Move"</button>
                 <button type="button" class="danger" data-bulk="delete">"Delete"</button>
                 <button type="button" data-bulk="clear">"Clear"</button>
             </div>
             <div id="ctx" class="ctx" hidden="">
+                <div class="ctx-group" id="compress-group" hidden="">
+                    <button type="button" data-act="compress-menu">"Compress" <span class="ctx-arrow">"›"</span></button>
+                    <div class="ctx-sub" id="compress-sub" hidden="">
+                        <button type="button" data-compress="zip">"ZIP (.zip)"</button>
+                        <button type="button" data-compress="7z">"7z (.7z)"</button>
+                        <button type="button" data-compress="tar">"TAR (.tar)"</button>
+                        <button type="button" data-compress="tar.gz">"TAR.GZ (.tar.gz)"</button>
+                    </div>
+                </div>
+                <button type="button" data-act="extract">"Extract…"</button>
                 <button type="button" data-act="upload">"Upload files…"</button>
                 <button type="button" data-act="new-folder">"New folder…"</button>
                 <button type="button" data-act="copy">"Copy…"</button>
                 <button type="button" data-act="move">"Move…"</button>
+                <button type="button" data-act="rename">"Rename…"</button>
                 <a href="#" data-act="download">"Download"</a>
                 <button type="button" data-act="delete">"Delete"</button>
             </div>
@@ -163,6 +201,19 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                     </div>
                 </form>
             </dialog>
+            <dialog id="rename-dialog">
+                <form action="/rename" method="post">
+                    <h3>"Rename"</h3>
+                    <p class="item-name"></p>
+                    <input type="hidden" name="path" value="">
+                    <label for="rename-name">"New name"</label>
+                    <input id="rename-name" type="text" name="name" required="" autocomplete="off">
+                    <div class="dialog-actions">
+                        <button type="button" data-close="">"Cancel"</button>
+                        <button type="submit" class="primary">"Rename"</button>
+                    </div>
+                </form>
+            </dialog>
             <dialog id="transfer-dialog">
                 <form action="/transfer" method="post">
                     <h3>"Copy"</h3>
@@ -170,6 +221,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                     <input type="hidden" name="op" value="copy">
                     <input type="hidden" name="src_paths" value="">
                     <input type="hidden" name="dst_dir" value="">
+                    <div class="picker-slot">
                     <div class="picker">
                         <div class="picker-head">
                             <span class="picker-label">"Destination"</span>
@@ -189,10 +241,28 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                         <p class="picker-empty" id="picker-empty" hidden="">"No folders"</p>
                         <p class="picker-error" id="picker-error" hidden=""></p>
                     </div>
+                    </div>
                     <div class="dialog-actions">
-                        <button type="button" id="picker-new-btn">"New folder"</button>
+                        <button type="button" id="picker-new-btn" class="picker-new-btn">"New folder"</button>
                         <button type="button" data-close="">"Cancel"</button>
                         <button type="submit" class="primary">"Copy here"</button>
+                    </div>
+                </form>
+            </dialog>
+            <dialog id="extract-dialog">
+                <form action="/extract" method="post">
+                    <h3>"Extract archive"</h3>
+                    <p class="item-name"></p>
+                    <input type="hidden" name="path" value="">
+                    <input type="hidden" name="dst_dir" value="">
+                    <label for="extract-password">"Password (if needed)"</label>
+                    <input id="extract-password" type="password" name="password" autocomplete="off">
+                    <div class="picker-slot"></div>
+                    <p class="picker-error" id="extract-error" hidden=""></p>
+                    <div class="dialog-actions">
+                        <button type="button" class="picker-new-btn">"New folder"</button>
+                        <button type="button" data-close="">"Cancel"</button>
+                        <button type="submit" class="primary">"Extract here"</button>
                     </div>
                 </form>
             </dialog>

@@ -1,16 +1,20 @@
 mod app;
 mod assets;
+mod compress;
 mod config;
 mod copy;
 mod create;
 mod delete;
+mod disk;
 mod download;
 mod entries;
+mod extract;
 mod folders;
 mod format;
 mod home;
 mod paths;
 mod reindex;
+mod rename;
 mod search;
 mod state;
 mod transfer;
@@ -54,6 +58,9 @@ fn main() -> ExitCode {
         .route(upload::cancel_upload)
         .route(download::download)
         .route(transfer::transfer)
+        .route(extract::extract)
+        .route(compress::compress)
+        .route(rename::rename)
         .route(search::search)
         .route(folders::browse)
         .route(reindex::reindex)

@@ -15,7 +15,7 @@ use topcoat::{
 use crate::{
     app::App,
     entries::{MIN_QUERY_CHARS, bounded_search},
-    paths::join_rel,
+    paths::{is_temp_name, join_rel},
 };
 
 #[derive(Default, Deserialize)]
@@ -65,9 +65,10 @@ async fn list_folders(app: &App, dir: &FsPath, prefix: &str) -> Result<Vec<Folde
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".fm-upload-") {
+        if is_temp_name(&name) {
             continue;
         }
+
         let rel = join_rel(prefix, &name);
         if app.is_internal_rel(&rel) {
             continue;

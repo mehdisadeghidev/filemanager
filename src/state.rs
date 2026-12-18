@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 use crate::{
     entries::{Entry, SEARCH_LIMIT},
     folders::FolderItem,
-    paths::{file_label, join_rel},
+    paths::{file_label, is_temp_name, join_rel},
 };
 
 const SCHEMA_VERSION: i64 = 1;
@@ -226,11 +226,14 @@ impl State {
         let entries = rows
             .into_iter()
             .map(|row| Entry {
+                archive: !row.is_dir && crate::extract::is_archive_name(&row.name),
                 name: row.name,
                 is_dir: row.is_dir,
                 rel: row.rel,
                 size: "—".to_string(),
                 age: "—".to_string(),
+                size_bytes: None,
+                modified_ms: None,
             })
             .collect();
         Ok((entries, truncated))
@@ -402,7 +405,7 @@ impl State {
             };
             for entry in reader.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(".fm-upload-") {
+                if is_temp_name(&name) {
                     continue;
                 }
                 let child_rel = join_rel(&rel_dir, &name);
@@ -429,7 +432,7 @@ impl State {
         if rel.is_empty() || self.is_internal(rel) {
             return true;
         }
-        file_label(rel).starts_with(".fm-upload-")
+        is_temp_name(file_label(rel))
     }
 
     fn flush_entries(&self, batch: &mut Vec<(String, String, bool)>) -> Result<(), String> {
@@ -476,7 +479,7 @@ impl State {
             let mut pending: Vec<String> = Vec::new();
             for entry in reader.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(".fm-upload-") {
+                if is_temp_name(&name) {
                     continue;
                 }
                 let child_rel = join_rel(&rel_dir, &name);

@@ -8,6 +8,7 @@ use topcoat::{
 
 use crate::{
     app::App,
+    disk,
     entries::{query_entries, sort_entries},
     urls::list_url,
     view::{self, Crumb, Listing},
@@ -36,6 +37,7 @@ pub async fn home(cx: &Cx, query: Option<Form<ListQuery>>) -> Result<impl View> 
     let q = query.q.unwrap_or_default().trim().to_string();
     let (mut entries, _) = query_entries(app, &dir, &rel_path, &q).await?;
     sort_entries(&mut entries);
+    let storage = disk::folder_usage(&dir);
 
     let mut crumbs = vec![Crumb {
         label: "Home".to_string(),
@@ -63,6 +65,7 @@ pub async fn home(cx: &Cx, query: Option<Form<ListQuery>>) -> Result<impl View> 
             ok: query.msg,
             err: query.err,
             index_enabled: app.state.is_some(),
+            storage,
         },
     ))
 }

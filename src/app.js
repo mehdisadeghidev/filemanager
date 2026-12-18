@@ -3,7 +3,9 @@
   const wrap = document.querySelector(".wrap");
   const path = wrap.dataset.path;
   const newDlg = document.getElementById("new-folder-dialog");
+  const renameDlg = document.getElementById("rename-dialog");
   const transferDlg = document.getElementById("transfer-dialog");
+  const extractDlg = document.getElementById("extract-dialog");
   const deleteDlg = document.getElementById("delete-dialog");
   const uploadInput = document.getElementById("upload-input");
   const dropzone = document.getElementById("dropzone");
@@ -13,13 +15,21 @@
   const uploadBtn = ctx.querySelector('[data-act="upload"]');
   const copyBtn = ctx.querySelector('[data-act="copy"]');
   const moveBtn = ctx.querySelector('[data-act="move"]');
+  const renameBtn = ctx.querySelector('[data-act="rename"]');
   const downloadLink = ctx.querySelector('[data-act="download"]');
+  const extractBtn = ctx.querySelector('[data-act="extract"]');
   const deleteBtn = ctx.querySelector('[data-act="delete"]');
+  const compressSub = document.getElementById("compress-sub");
+  const compressGroup = document.getElementById("compress-group");
+  const barCompress = document.getElementById("bar-compress");
+  const barCompressFormats = document.getElementById("bar-compress-formats");
   const selectionBar = document.getElementById("selection-bar");
   const selectionCount = document.getElementById("selection-count");
   const selected = new Set();
   let row = null;
   let pendingUploadPath = path;
+  let drag = null;
+  let suppressClick = false;
 
   const dismissToast = (toast) => {
     if (!toast.isConnected) return;
@@ -42,6 +52,7 @@
     itemRows().forEach((r) => r.classList.toggle("selected", selected.has(r.dataset.rel)));
     selectionCount.textContent = `${selected.size} selected`;
     selectionBar.hidden = selected.size === 0;
+    if (selected.size === 0) barCompressFormats.hidden = true;
   };
   const clearSelection = () => { selected.clear(); syncSelection(); };
   const targetsFor = (r) => {
@@ -51,18 +62,22 @@
   };
   const pathsOf = (targets) => targets.map((t) => t.dataset.rel);
   const labelOf = (targets) => targets.length === 1 ? targets[0].dataset.name : `${targets.length} items`;
+  const parentRel = (rel) => rel.split("/").slice(0, -1).join("");
   const folderSearch = document.getElementById("folder-search");
   const pickerCurrent = document.getElementById("picker-current");
   const pickerUp = document.getElementById("picker-up");
   const pickerHome = document.getElementById("picker-home");
   const pickerList = document.getElementById("picker-list");
   const pickerEmpty = document.getElementById("picker-empty");
-  const pickerNewBtn = document.getElementById("picker-new-btn");
+  const pickerNewBtns = document.querySelectorAll(".picker-new-btn");
   const pickerNew = document.getElementById("picker-new");
   const pickerNewName = document.getElementById("picker-new-name");
   const pickerNewCreate = document.getElementById("picker-new-create");
   const pickerNewCancel = document.getElementById("picker-new-cancel");
   const pickerError = document.getElementById("picker-error");
+  const picker = document.querySelector(".picker");
+  const extractError = document.getElementById("extract-error");
+  let activeForm = null;
   let browsePath = path;
   let pickerSeq = 0;
   let pickerAbort = null;
@@ -70,7 +85,7 @@
 
   const setBrowsePath = (next) => {
     browsePath = next;
-    transferDlg.querySelector('[name="dst_dir"]').value = browsePath;
+    if (activeForm) activeForm.querySelector('[name="dst_dir"]').value = browsePath;
     pickerCurrent.textContent = browsePath ? `/${browsePath}` : "Home";
     pickerUp.hidden = !browsePath;
     pickerHome.hidden = !browsePath;
@@ -154,20 +169,23 @@
       pickerError.hidden = false;
     }
   };
-  const openFolderPicker = () => {
+  const openFolderPicker = (form, startPath) => {
+    activeForm = form;
+    const slot = form.querySelector(".picker-slot");
+    if (slot && picker.parentElement !== slot) slot.append(picker);
     folderSearch.value = "";
-    setBrowsePath(path);
+    setBrowsePath(startPath);
     pickerList.textContent = "";
     pickerEmpty.hidden = true;
     hideNewFolder();
     loadFolders("");
   };
-  pickerNewBtn.addEventListener("click", () => {
+  pickerNewBtns.forEach((btn) => btn.addEventListener("click", () => {
     pickerError.hidden = true;
     pickerNew.hidden = false;
     pickerNewName.value = "";
     pickerNewName.focus();
-  });
+  }));
   pickerNewCancel.addEventListener("click", hideNewFolder);
   pickerNewCreate.addEventListener("click", createPickerFolder);
   pickerNewName.addEventListener("keydown", (e) => {
@@ -212,9 +230,93 @@
     transferDlg.querySelector("h3").textContent = label;
     transferDlg.querySelector(".item-name").textContent = labelOf(targets);
     transferDlg.querySelector('button[type="submit"]').textContent = `${label} here`;
-    openFolderPicker();
+    openFolderPicker(form, path);
     transferDlg.showModal();
   };
+  const compress = async (format, targets, dstDir) => {
+    if (!targets.length) return;
+    compressSub.hidden = true;
+    barCompressFormats.hidden = true;
+    hide();
+    const count = targets.length;
+    const label = count === 1 ? targets[0].dataset.name : `${count} items`;
+    const toast = showToast("", `Compressing ${label}…`);
+    try {
+      const response = await fetch("/compress", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          paths: JSON.stringify(pathsOf(targets)),
+          format,
+          dst_dir: dstDir || "",
+        }),
+      });
+      if (!response.ok) throw new Error("request failed");
+      const data = await response.json();
+      if (data.ok) {
+        location.href = data.redirect || "/";
+        return;
+      }
+      toast.remove();
+      showToast("err", data.message || "Compression failed");
+    } catch {
+      toast.remove();
+      showToast("err", "Compression failed");
+    }
+  };
+  const openExtract = (archiveRow) => {
+    const form = extractDlg.querySelector("form");
+    form.querySelector('[name="path"]').value = archiveRow.dataset.rel;
+    form.querySelector('[name="password"]').value = "";
+    extractDlg.querySelector(".item-name").textContent = archiveRow.dataset.name;
+    extractError.hidden = true;
+    extractError.textContent = "";
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = false;
+    submit.textContent = "Extract here";
+    openFolderPicker(form, path);
+    extractDlg.showModal();
+  };
+  extractDlg.querySelector("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    extractError.hidden = true;
+    const body = new URLSearchParams({
+      path: form.querySelector('[name="path"]').value,
+      dst_dir: form.querySelector('[name="dst_dir"]').value,
+    });
+    const password = form.querySelector('[name="password"]').value;
+    if (password) body.set("password", password);
+    submit.disabled = true;
+    submit.textContent = "Extracting…";
+    try {
+      const response = await fetch("/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      if (!response.ok) throw new Error("request failed");
+      const data = await response.json();
+      if (data.ok) {
+        location.href = data.redirect || "/";
+        return;
+      }
+      extractError.textContent = data.message || "Extraction failed";
+      extractError.hidden = false;
+      if (data.needs_password) {
+        const input = form.querySelector('[name="password"]');
+        input.focus();
+        input.select();
+      }
+    } catch {
+      extractError.textContent = "Extraction failed";
+      extractError.hidden = false;
+    }
+    submit.disabled = false;
+    submit.textContent = "Extract here";
+  });
   const openDelete = (targets) => {
     if (!targets.length) return;
     const form = deleteDlg.querySelector("form");
@@ -482,10 +584,89 @@
     name.focus();
   };
 
+  const openRename = (target) => {
+    const form = renameDlg.querySelector("form");
+    form.querySelector('[name="path"]').value = target.dataset.rel;
+    renameDlg.querySelector(".item-name").textContent = target.dataset.rel;
+    const name = form.querySelector('[name="name"]');
+    name.value = target.dataset.name;
+    renameDlg.showModal();
+    name.focus();
+    name.select();
+  };
+
   const searchInput = document.querySelector('form.search input[name="q"]');
   const tbody = document.querySelector("tbody");
   const listUrl = (rel) => rel ? `/?${new URLSearchParams({ path: rel })}` : "/";
   const downloadUrl = (rel) => `/download?${new URLSearchParams({ path: rel })}`;
+  const sortHeaders = Array.from(document.querySelectorAll("th[data-sort]"));
+  let sortKey = null;
+  let sortDir = null;
+  const compareNames = (a, b) => {
+    const al = (a.dataset.name || "").toLowerCase();
+    const bl = (b.dataset.name || "").toLowerCase();
+    if (al !== bl) return al < bl ? -1 : 1;
+    const an = a.dataset.name || "";
+    const bn = b.dataset.name || "";
+    return an < bn ? -1 : an > bn ? 1 : 0;
+  };
+  const sortValue = (row, key) => {
+    const raw = key === "size" ? row.dataset.size : row.dataset.mtime;
+    if (!raw) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  };
+  const sortRows = () => {
+    const rows = itemRows();
+    if (!sortKey || !sortDir) {
+      rows.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
+    } else {
+      const direction = sortDir === "asc" ? 1 : -1;
+      rows.sort((a, b) => {
+        const aDir = a.dataset.dir === "true" ? 0 : 1;
+        const bDir = b.dataset.dir === "true" ? 0 : 1;
+        if (aDir !== bDir) return aDir - bDir;
+        if (sortKey === "name") {
+          const result = compareNames(a, b);
+          if (result) return result * direction;
+        } else {
+          const av = sortValue(a, sortKey);
+          const bv = sortValue(b, sortKey);
+          if (av !== bv) {
+            if (av == null) return 1;
+            if (bv == null) return -1;
+            return (av < bv ? -1 : 1) * direction;
+          }
+        }
+        const byName = compareNames(a, b);
+        if (byName) return byName;
+        return Number(a.dataset.order) - Number(b.dataset.order);
+      });
+    }
+    for (const r of rows) tbody.append(r);
+  };
+  sortHeaders.forEach((th) => {
+    th.addEventListener("click", () => {
+      const key = th.dataset.sort;
+      if (sortKey !== key) {
+        sortKey = key;
+        sortDir = "asc";
+      } else if (sortDir === "asc") {
+        sortDir = "desc";
+      } else {
+        sortKey = null;
+        sortDir = null;
+      }
+      sortHeaders.forEach((header) => {
+        const active = header.dataset.sort === sortKey;
+        header.setAttribute(
+          "aria-sort",
+          active ? (sortDir === "asc" ? "ascending" : "descending") : "none",
+        );
+      });
+      sortRows();
+    });
+  });
   const renderResults = (data) => {
     tbody.textContent = "";
     if (!data.entries.length) {
@@ -497,13 +678,16 @@
       tr.append(td);
       tbody.append(tr);
     } else {
+      let index = 0;
       for (const entry of data.entries) {
         const tr = document.createElement("tr");
         tr.className = "item";
         tr.dataset.rel = entry.rel;
         tr.dataset.name = entry.name;
         tr.dataset.dir = entry.is_dir ? "true" : "false";
+        tr.dataset.archive = entry.archive ? "true" : "false";
         tr.dataset.download = entry.is_dir ? "" : downloadUrl(entry.rel);
+        tr.dataset.order = String(index++);
         const nameTd = document.createElement("td");
         const link = document.createElement("a");
         link.href = entry.is_dir ? listUrl(entry.rel) : downloadUrl(entry.rel);
@@ -520,6 +704,7 @@
         tbody.append(tr);
       }
     }
+    sortRows();
     selected.clear();
     row = null;
     syncSelection();
@@ -575,6 +760,102 @@
     liveSearch();
   });
 
+  const endDrag = (active) => {
+    if (!drag) return;
+    if (active) {
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+    }
+    drag.box?.remove();
+    document.body.classList.remove("drag-selecting");
+    drag = null;
+  };
+  const updateDrag = (x, y) => {
+    const left = Math.min(drag.startX, x);
+    const right = Math.max(drag.startX, x);
+    const top = Math.min(drag.startY, y);
+    const bottom = Math.max(drag.startY, y);
+    drag.box.style.left = `${left}px`;
+    drag.box.style.top = `${top}px`;
+    drag.box.style.width = `${right - left}px`;
+    drag.box.style.height = `${bottom - top}px`;
+    let changed = false;
+    for (const { tr, rect } of drag.rows) {
+      const hit =
+        rect.left < right &&
+        rect.right > left &&
+        rect.top < bottom &&
+        rect.bottom > top;
+      const rel = tr.dataset.rel;
+      const want = hit || drag.baseline.has(rel);
+      if (want === selected.has(rel)) continue;
+      if (want) selected.add(rel);
+      else selected.delete(rel);
+      changed = true;
+    }
+    if (changed) syncSelection();
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.pointerType !== "mouse" || !e.isPrimary) return;
+    const target = e.target;
+    const tr = target.closest?.("tr.item");
+    if (
+      !tr &&
+      target.closest?.(
+        "input, textarea, select, button, summary, a, label, dialog, .ctx, .selection-bar, .top-menu, .toast",
+      )
+    ) {
+      return;
+    }
+    drag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+      baseline: new Set(selected),
+    };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if ((e.buttons & 1) === 0) {
+      endDrag(drag.active);
+      return;
+    }
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return;
+      drag.active = true;
+      drag.rows = itemRows().map((tr) => ({
+        tr,
+        rect: tr.getBoundingClientRect(),
+      }));
+      drag.box = document.createElement("div");
+      drag.box.className = "drag-select-box";
+      document.body.append(drag.box);
+      document.body.classList.add("drag-selecting");
+      hide();
+      window.getSelection()?.removeAllRanges();
+    }
+    e.preventDefault();
+    updateDrag(e.clientX, e.clientY);
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (drag && e.pointerId === drag.pointerId) endDrag(drag.active);
+  });
+  window.addEventListener("pointercancel", (e) => {
+    if (drag && e.pointerId === drag.pointerId) endDrag(false);
+  });
+  window.addEventListener("blur", () => {
+    if (drag) endDrag(drag.active);
+  });
+  document.addEventListener("dragstart", (e) => {
+    if (drag) e.preventDefault();
+  });
+  document.addEventListener("click", (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
   document.addEventListener("contextmenu", (e) => {
     if (e.target.closest("input, select, textarea, dialog")) return;
     e.preventDefault();
@@ -586,11 +867,16 @@
     const targets = targetsFor(row);
     const single = targets.length === 1 ? targets[0] : null;
     const isDir = !!single && single.dataset.dir === "true";
+    const archive = !!row && row.dataset.dir !== "true" && row.dataset.archive === "true";
     const folderTarget = !row || isDir;
+    compressSub.hidden = true;
+    compressGroup.hidden = targets.length === 0;
     uploadBtn.hidden = !folderTarget;
     newBtn.hidden = !folderTarget;
     copyBtn.hidden = targets.length === 0;
     moveBtn.hidden = targets.length === 0;
+    renameBtn.hidden = !single;
+    extractBtn.hidden = !archive;
     downloadLink.hidden = !single || isDir;
     deleteBtn.hidden = targets.length === 0;
     place(e.clientX, e.clientY);
@@ -607,12 +893,15 @@
       return;
     }
     if (!ctx.contains(e.target)) hide();
+    if (!barCompress.contains(e.target)) barCompressFormats.hidden = true;
     if (topMenu.open && !topMenu.contains(e.target)) topMenu.open = false;
     if (selected.size && !e.target.closest(".selection-bar, .ctx, dialog, .top-menu")) clearSelection();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       hide();
+      compressSub.hidden = true;
+      barCompressFormats.hidden = true;
       topMenu.open = false;
       if (selected.size) clearSelection();
     }
@@ -620,17 +909,38 @@
   window.addEventListener("resize", hide);
 
   ctx.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-act]");
+    const btn = e.target.closest("[data-act], [data-compress]");
     if (!btn) return;
     e.preventDefault();
-    hide();
+    if (btn.dataset.compress) {
+      const format = btn.dataset.compress;
+      const dstDir = row ? parentRel(row.dataset.rel) : path;
+      hide();
+      compress(format, targetsFor(row), dstDir);
+      return;
+    }
     const act = btn.dataset.act;
+    if (act === "compress-menu") {
+      compressSub.hidden = !compressSub.hidden;
+      if (!compressSub.hidden) {
+        compressSub.classList.remove("flip", "flip-y");
+        const rect = compressSub.getBoundingClientRect();
+        if (rect.right > innerWidth - 8) compressSub.classList.add("flip");
+        if (rect.bottom > innerHeight - 8) compressSub.classList.add("flip-y");
+      }
+      return;
+    }
+    hide();
     if (act === "upload") {
       startUpload(targetPath());
     } else if (act === "new-folder") {
       openNewFolder(targetPath());
     } else if (act === "copy" || act === "move") {
       openTransfer(act, targetsFor(row));
+    } else if (act === "rename" && row) {
+      openRename(row);
+    } else if (act === "extract" && row && row.dataset.archive === "true") {
+      openExtract(row);
     } else if (act === "download" && row) {
       window.location.href = row.dataset.download;
     } else if (act === "delete") {
@@ -639,6 +949,17 @@
   });
 
   selectionBar.addEventListener("click", (e) => {
+    const formatBtn = e.target.closest("[data-compress]");
+    if (formatBtn) {
+      barCompressFormats.hidden = true;
+      const targets = itemRows().filter((r) => selected.has(r.dataset.rel));
+      compress(formatBtn.dataset.compress, targets, path);
+      return;
+    }
+    if (e.target.closest("#bar-compress-btn")) {
+      barCompressFormats.hidden = !barCompressFormats.hidden;
+      return;
+    }
     const btn = e.target.closest("[data-bulk]");
     if (!btn) return;
     const act = btn.dataset.bulk;
