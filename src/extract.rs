@@ -361,8 +361,12 @@ fn finish(
     allow_warning: bool,
     unzip: bool,
 ) -> Result<(), Failure> {
-    let password_error =
-        looks_like_password_error(&output.text) || (unzip && output.code == Some(82));
+    // 7-Zip prompts on stdin when no password was given; with stdin nulled that
+    // aborts with exit 255 ("Break signaled") instead of a password message.
+    let prompt_aborted = allow_warning && !had_password && output.code == Some(255);
+    let password_error = looks_like_password_error(&output.text)
+        || (unzip && output.code == Some(82))
+        || prompt_aborted;
     if password_error {
         return Err(Failure::password(had_password));
     }
