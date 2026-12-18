@@ -17,6 +17,10 @@ external assets. The whole application is a single Rust binary serving server-re
 HTML with a small amount of embedded vanilla JavaScript, plus an optional
 SQLite search index.
 
+<div align="center">
+  <img src="docs/screenshot.png" alt="File Manager listing a folder with sortable columns, disk usage, and search" width="820">
+</div>
+
 ## Features
 
 - **Single data folder** — pass `-d` / `--data`; every path is resolved inside
