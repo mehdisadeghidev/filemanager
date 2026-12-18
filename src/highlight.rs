@@ -170,7 +170,9 @@ fn flush<'a>(out: &mut Vec<Token<'a>>, line: &'a str, start: usize, end: usize) 
 }
 
 fn find_at(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn next_non_space(bytes: &[u8], mut i: usize) -> Option<u8> {
@@ -227,21 +229,21 @@ fn scan_code<'a>(line: &'a str, lang: &Lang, state: &mut State) -> Vec<Token<'a>
 
         let b = bytes[i];
 
-        if let Some((start, end)) = lang.block_comment {
-            if bytes[i..].starts_with(start.as_bytes()) {
-                flush(&mut out, line, plain, i);
-                if let Some(pos) = find_at(&bytes[i + start.len()..], end.as_bytes()) {
-                    let stop = i + start.len() + pos + end.len();
-                    push(&mut out, Kind::Comment, &line[i..stop]);
-                    i = stop;
-                } else {
-                    push(&mut out, Kind::Comment, &line[i..]);
-                    state.block = Some((end, Kind::Comment));
-                    i = len;
-                }
-                plain = i;
-                continue;
+        if let Some((start, end)) = lang.block_comment
+            && bytes[i..].starts_with(start.as_bytes())
+        {
+            flush(&mut out, line, plain, i);
+            if let Some(pos) = find_at(&bytes[i + start.len()..], end.as_bytes()) {
+                let stop = i + start.len() + pos + end.len();
+                push(&mut out, Kind::Comment, &line[i..stop]);
+                i = stop;
+            } else {
+                push(&mut out, Kind::Comment, &line[i..]);
+                state.block = Some((end, Kind::Comment));
+                i = len;
             }
+            plain = i;
+            continue;
         }
 
         if let Some(token) = scan_line_comment(line, bytes, i, lang) {
@@ -321,13 +323,13 @@ fn scan_code<'a>(line: &'a str, lang: &Lang, state: &mut State) -> Vec<Token<'a>
             let mut j = i + 1;
             while j < len {
                 let c = bytes[j];
-                if c.is_ascii_alphanumeric() || c == b'_' {
-                    j += 1;
-                } else if c == b'.' && j + 1 < len && bytes[j + 1].is_ascii_digit() {
-                    j += 1;
-                } else if (c == b'+' || c == b'-') && matches!(bytes[j - 1], b'e' | b'E') {
-                    j += 1;
-                } else if lang.css && c == b'%' {
+                let exponent = (matches!(c, b'+' | b'-') && matches!(bytes[j - 1], b'e' | b'E'))
+                    || (lang.css && c == b'%');
+                if c.is_ascii_alphanumeric()
+                    || c == b'_'
+                    || (c == b'.' && j + 1 < len && bytes[j + 1].is_ascii_digit())
+                    || exponent
+                {
                     j += 1;
                 } else {
                     break;
@@ -480,8 +482,7 @@ fn scan_markup<'a>(line: &'a str, state: &mut State) -> Vec<Token<'a>> {
 
         if b == b'<'
             && i + 1 < len
-            && (bytes[i + 1].is_ascii_alphabetic()
-                || matches!(bytes[i + 1], b'/' | b'!' | b'?'))
+            && (bytes[i + 1].is_ascii_alphabetic() || matches!(bytes[i + 1], b'/' | b'!' | b'?'))
         {
             flush(&mut out, line, plain, i);
             let mut j = i + 1;
@@ -711,35 +712,92 @@ mod tests {
         for (line, tokens) in src.lines().zip(&out) {
             assert_eq!(text(tokens), line);
         }
-        assert!(out[0].iter().any(|t| t.kind == Kind::Keyword && t.text == "pub"));
-        assert!(out[1].iter().any(|t| t.kind == Kind::String && t.text == "\"hi \\\"there\\\"\""));
-        assert!(out[1].iter().any(|t| t.kind == Kind::Comment && t.text == "// note"));
-        assert!(out[2].iter().any(|t| t.kind == Kind::Comment && t.text == "/* a"));
-        assert!(out[3]
-            .iter()
-            .any(|t| t.kind == Kind::Comment && t.text.trim() == "b */"));
-        assert!(out[3].iter().any(|t| t.kind == Kind::Number && t.text == "0xff"));
-        assert!(out[3].iter().any(|t| t.kind == Kind::Number && t.text == "1.5"));
+        assert!(
+            out[0]
+                .iter()
+                .any(|t| t.kind == Kind::Keyword && t.text == "pub")
+        );
+        assert!(
+            out[1]
+                .iter()
+                .any(|t| t.kind == Kind::String && t.text == "\"hi \\\"there\\\"\"")
+        );
+        assert!(
+            out[1]
+                .iter()
+                .any(|t| t.kind == Kind::Comment && t.text == "// note")
+        );
+        assert!(
+            out[2]
+                .iter()
+                .any(|t| t.kind == Kind::Comment && t.text == "/* a")
+        );
+        assert!(
+            out[3]
+                .iter()
+                .any(|t| t.kind == Kind::Comment && t.text.trim() == "b */")
+        );
+        assert!(
+            out[3]
+                .iter()
+                .any(|t| t.kind == Kind::Number && t.text == "0xff")
+        );
+        assert!(
+            out[3]
+                .iter()
+                .any(|t| t.kind == Kind::Number && t.text == "1.5")
+        );
     }
 
     #[test]
     fn handles_markup_and_plain_files() {
         let out = lines("<!-- c --><a href=\"x\" disabled>hi</a>", "x.html").unwrap();
-        assert_eq!(out[0].iter().map(|t| t.text).collect::<String>(), "<!-- c --><a href=\"x\" disabled>hi</a>");
-        assert!(out[0].iter().any(|t| t.kind == Kind::Comment && t.text == "<!-- c -->"));
+        assert_eq!(
+            out[0].iter().map(|t| t.text).collect::<String>(),
+            "<!-- c --><a href=\"x\" disabled>hi</a>"
+        );
+        assert!(
+            out[0]
+                .iter()
+                .any(|t| t.kind == Kind::Comment && t.text == "<!-- c -->")
+        );
         assert!(out[0].iter().any(|t| t.kind == Kind::Tag && t.text == "a"));
-        assert!(out[0].iter().any(|t| t.kind == Kind::Attr && t.text == "href"));
-        assert!(out[0].iter().any(|t| t.kind == Kind::String && t.text == "\"x\""));
+        assert!(
+            out[0]
+                .iter()
+                .any(|t| t.kind == Kind::Attr && t.text == "href")
+        );
+        assert!(
+            out[0]
+                .iter()
+                .any(|t| t.kind == Kind::String && t.text == "\"x\"")
+        );
         assert!(lines("hello", "notes.txt").is_none());
     }
 
     #[test]
     fn highlights_css_properties_and_python_triple_strings() {
         let css = lines(".a {\n  color: #fff;\n  /* c */\n}", "x.css").unwrap();
-        assert!(css[1].iter().any(|t| t.kind == Kind::Property && t.text == "color"));
-        assert!(css[2].iter().any(|t| t.kind == Kind::Comment && t.text == "/* c */"));
+        assert!(
+            css[1]
+                .iter()
+                .any(|t| t.kind == Kind::Property && t.text == "color")
+        );
+        assert!(
+            css[2]
+                .iter()
+                .any(|t| t.kind == Kind::Comment && t.text == "/* c */")
+        );
         let py = lines("x = \"\"\"a\nb\"\"\"", "x.py").unwrap();
-        assert!(py[0].iter().any(|t| t.kind == Kind::String && t.text == "\"\"\"a"));
-        assert!(py[1].iter().any(|t| t.kind == Kind::String && t.text == "b\"\"\""));
+        assert!(
+            py[0]
+                .iter()
+                .any(|t| t.kind == Kind::String && t.text == "\"\"\"a")
+        );
+        assert!(
+            py[1]
+                .iter()
+                .any(|t| t.kind == Kind::String && t.text == "b\"\"\"")
+        );
     }
 }

@@ -108,7 +108,9 @@ impl Renderer<'_> {
                 self.out.push_str("</code>");
             }
             Event::InlineMath(math) | Event::DisplayMath(math) => escape_into(&math, &mut self.out),
-            Event::Html(html) | Event::InlineHtml(html) => sanitize_html(&html, self.rel, &mut self.out),
+            Event::Html(html) | Event::InlineHtml(html) => {
+                sanitize_html(&html, self.rel, &mut self.out)
+            }
             Event::SoftBreak => self.out.push('\n'),
             Event::HardBreak => self.out.push_str("<br>\n"),
             Event::Rule => self.out.push_str("<hr>\n"),
@@ -141,12 +143,12 @@ impl Renderer<'_> {
             Tag::BlockQuote(_) => self.open_tag("<blockquote>", "</blockquote>"),
             Tag::CodeBlock(kind) => {
                 self.out.push_str("<pre><code");
-                if let CodeBlockKind::Fenced(info) = kind {
-                    if let Some(language) = info.split_whitespace().next() {
-                        self.out.push_str(" class=\"language-");
-                        escape_into(language, &mut self.out);
-                        self.out.push('"');
-                    }
+                if let CodeBlockKind::Fenced(info) = kind
+                    && let Some(language) = info.split_whitespace().next()
+                {
+                    self.out.push_str(" class=\"language-");
+                    escape_into(language, &mut self.out);
+                    self.out.push('"');
                 }
                 self.out.push('>');
                 self.open.push(Some("</code></pre>"));
@@ -165,10 +167,7 @@ impl Renderer<'_> {
                     in_head: false,
                     col: 0,
                 });
-                self.open_tag(
-                    "<div class=\"md-table\"><table>",
-                    "</tbody></table></div>",
-                );
+                self.open_tag("<div class=\"md-table\"><table>", "</tbody></table></div>");
             }
             Tag::TableHead => {
                 if let Some(table) = &mut self.table {
@@ -187,7 +186,11 @@ impl Renderer<'_> {
                 let (head, align) = if let Some(table) = &self.table {
                     (
                         table.in_head,
-                        table.aligns.get(table.col).copied().unwrap_or(Alignment::None),
+                        table
+                            .aligns
+                            .get(table.col)
+                            .copied()
+                            .unwrap_or(Alignment::None),
                     )
                 } else {
                     (false, Alignment::None)
@@ -220,7 +223,8 @@ impl Renderer<'_> {
                     escape_into(&href, &mut self.out);
                     self.out.push('"');
                     if is_external(&href) {
-                        self.out.push_str(" target=\"_blank\" rel=\"noopener noreferrer\"");
+                        self.out
+                            .push_str(" target=\"_blank\" rel=\"noopener noreferrer\"");
                     }
                 }
                 if !title.is_empty() {
@@ -370,8 +374,27 @@ fn sanitize_tag(inner: &str, rel: &str) -> Option<String> {
         return None;
     }
     const ALLOWED: &[&str] = &[
-        "a", "blockquote", "br", "center", "code", "details", "div", "em", "hr", "img", "kbd",
-        "li", "ol", "p", "pre", "span", "strong", "sub", "summary", "sup", "ul",
+        "a",
+        "blockquote",
+        "br",
+        "center",
+        "code",
+        "details",
+        "div",
+        "em",
+        "hr",
+        "img",
+        "kbd",
+        "li",
+        "ol",
+        "p",
+        "pre",
+        "span",
+        "strong",
+        "sub",
+        "summary",
+        "sup",
+        "ul",
     ];
     if !ALLOWED.contains(&name.as_str()) {
         return None;
@@ -427,7 +450,9 @@ fn sanitize_tag(inner: &str, rel: &str) -> Option<String> {
     }
     if name == "a" {
         let mut tag = String::from("<a");
-        if let Some(href) = attr_value(&attrs, "href").and_then(|value| resolve_url(value, rel, false)) {
+        if let Some(href) =
+            attr_value(&attrs, "href").and_then(|value| resolve_url(value, rel, false))
+        {
             tag.push_str(" href=\"");
             escape_into(&href, &mut tag);
             tag.push('"');
