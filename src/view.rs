@@ -235,7 +235,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                             >
                                 <td>
                                     if entry.is_dir {
-                                        <a href=(list_url(&entry.rel))>(label.clone()) "/"</a>
+                                        <a href=(list_url(&entry.rel)) draggable="true">(label.clone()) "/"</a>
                                     } else {
                                         <a href=(preview_url(&entry.rel)) draggable="true">(label.clone())</a>
                                     }

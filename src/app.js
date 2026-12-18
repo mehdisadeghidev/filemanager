@@ -29,6 +29,8 @@
   let row = null;
   let pendingUploadPath = path;
   let drag = null;
+  let dragItems = null;
+  let dropTarget = null;
   let suppressClick = false;
 
   const dismissToast = (toast) => {
@@ -221,6 +223,21 @@
   };
   folderSearch.addEventListener("input", scheduleFolders);
 
+  const submitTransfer = (op, srcPaths, dstDir) => {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = "/transfer";
+    form.hidden = true;
+    for (const [name, value] of Object.entries({ op, src_paths: srcPaths, dst_dir: dstDir })) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.append(input);
+    }
+    document.body.append(form);
+    form.submit();
+  };
   const openTransfer = (act, targets) => {
     if (!targets.length) return;
     const form = transferDlg.querySelector("form");
@@ -817,9 +834,7 @@
   document.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || e.pointerType !== "mouse" || !e.isPrimary) return;
     const target = e.target;
-    const tr = target.closest?.("tr.item");
     if (
-      !tr &&
       target.closest?.(
         "input, textarea, select, button, summary, a, label, dialog, .ctx, .selection-bar, .top-menu, .toast, .preview",
       )
@@ -866,8 +881,76 @@
   window.addEventListener("blur", () => {
     if (drag) endDrag(drag.active);
   });
+  const clearDropTarget = () => {
+    if (!dropTarget) return;
+    dropTarget.classList.remove("drop-target");
+    dropTarget = null;
+  };
+  const endItemDrag = () => {
+    document.querySelectorAll("tr.item.dragging").forEach((r) => r.classList.remove("dragging"));
+    clearDropTarget();
+    dragItems = null;
+  };
+  const canDrop = (dst) => {
+    if (!dragItems) return false;
+    return dragItems.sources.every(({ rel, isDir }) => {
+      if (rel === dst) return false;
+      if (isDir && dst.startsWith(`${rel}/`)) return false;
+      return parentRel(rel) !== dst;
+    });
+  };
   document.addEventListener("dragstart", (e) => {
-    if (drag) e.preventDefault();
+    if (drag) {
+      e.preventDefault();
+      return;
+    }
+    const tr = e.target.closest?.("tr.item");
+    if (!tr || !e.target.closest?.("tr.item a")) return;
+    const targets = selected.has(tr.dataset.rel)
+      ? itemRows().filter((r) => selected.has(r.dataset.rel))
+      : [tr];
+    dragItems = {
+      sources: targets.map((r) => ({ rel: r.dataset.rel, isDir: r.dataset.dir === "true" })),
+    };
+    for (const target of targets) target.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(
+      "application/x-filemanager-paths",
+      JSON.stringify(dragItems.sources.map((source) => source.rel)),
+    );
+    e.dataTransfer.setData(
+      "text/plain",
+      dragItems.sources.map((source) => source.rel.split("/").pop()).join("\n"),
+    );
+  });
+  document.addEventListener("dragend", () => {
+    if (dragItems) endItemDrag();
+  });
+  document.addEventListener("dragover", (e) => {
+    if (!dragItems) return;
+    e.preventDefault();
+    const target = e.target.closest?.('tr.item[data-dir="true"]');
+    const ok = !!target && canDrop(target.dataset.rel);
+    e.dataTransfer.dropEffect = ok ? "move" : "none";
+    if (!ok) {
+      clearDropTarget();
+      return;
+    }
+    if (dropTarget !== target) {
+      clearDropTarget();
+      target.classList.add("drop-target");
+      dropTarget = target;
+    }
+  });
+  document.addEventListener("drop", (e) => {
+    if (!dragItems) return;
+    e.preventDefault();
+    const target = e.target.closest?.('tr.item[data-dir="true"]');
+    if (!target || !canDrop(target.dataset.rel)) return;
+    const srcPaths = JSON.stringify(dragItems.sources.map((source) => source.rel));
+    const dstDir = target.dataset.rel;
+    endItemDrag();
+    submitTransfer("move", srcPaths, dstDir);
   });
   document.addEventListener("click", (e) => {
     if (!suppressClick) return;

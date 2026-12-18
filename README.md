@@ -177,6 +177,7 @@ services:
   or delete it. Right-click a folder or empty background to upload files or
   create a folder there.
 - **Drop files** anywhere on the page to upload them to the current folder.
+- **Drag an item** by its name onto a folder row to move it there (multi-selection moves together).
 - In the **Copy / Move** dialog, browse folders, use `Up` / `Home`, search all
   folders, or click **New folder** to create a destination folder in place.
 
