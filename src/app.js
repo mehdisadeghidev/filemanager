@@ -1,7 +1,7 @@
 (() => {
   const ctx = document.getElementById("ctx");
   const wrap = document.querySelector(".wrap");
-  const path = wrap.dataset.path;
+  let path = wrap.dataset.path;
   const newDlg = document.getElementById("new-folder-dialog");
   const renameDlg = document.getElementById("rename-dialog");
   const transferDlg = document.getElementById("transfer-dialog");
@@ -30,6 +30,8 @@
   let pendingUploadPath = path;
   let drag = null;
   let dragItems = null;
+  let dragSourceRow = null;
+  let dragKeep = null;
   let dropTarget = null;
   let suppressClick = false;
 
@@ -617,6 +619,25 @@
   const listUrl = (rel) => rel ? `/?${new URLSearchParams({ path: rel })}` : "/";
   const downloadUrl = (rel) => `/download?${new URLSearchParams({ path: rel })}`;
   const previewUrl = (rel) => `/?${new URLSearchParams({ preview: rel })}`;
+  const crumbsEl = document.querySelector(".crumbs");
+  const updateCrumbs = () => {
+    crumbsEl.textContent = "";
+    const addCrumb = (label, url) => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.textContent = label;
+      crumbsEl.append(a);
+    };
+    addCrumb("Home", "/");
+    let acc = "";
+    for (const segment of path.split("/").filter(Boolean)) {
+      const sep = document.createElement("span");
+      sep.textContent = "/";
+      crumbsEl.append(sep);
+      acc = acc ? `${acc}/${segment}` : segment;
+      addCrumb(segment, listUrl(acc));
+    }
+  };
   const sortHeaders = Array.from(document.querySelectorAll("th[data-sort]"));
   let sortKey = null;
   let sortDir = null;
@@ -689,6 +710,7 @@
     if (!path) return;
     const tr = document.createElement("tr");
     tr.className = "parent";
+    tr.dataset.rel = parentRel(path);
     const td = document.createElement("td");
     td.colSpan = 3;
     const link = document.createElement("a");
@@ -886,9 +908,101 @@
     dropTarget.classList.remove("drop-target");
     dropTarget = null;
   };
+  const SPRING_DELAY = 500;
+  const SPRING_BOUNCE = 350;
+  let spring = null;
+  let springOpening = false;
+  let lastDragPoint = null;
+  const clearSpring = () => {
+    if (!spring) return;
+    clearTimeout(spring.timer);
+    spring.target.classList.remove("spring-loading");
+    spring = null;
+  };
+  const openFolderDuringDrag = async (rel) => {
+    if (!dragItems || springOpening) return;
+    springOpening = true;
+    try {
+      const endpoint = new URL("/search", location.origin);
+      endpoint.searchParams.set("path", rel);
+      const response = await fetch(endpoint);
+      if (!response.ok || !dragItems) return;
+      const data = await response.json();
+      if (!dragItems) return;
+      clearDropTarget();
+      if (dragSourceRow?.isConnected) {
+        if (!dragKeep) {
+          dragKeep = document.createElement("table");
+          dragKeep.className = "drag-keep";
+          dragKeep.append(document.createElement("tbody"));
+          document.body.append(dragKeep);
+        }
+        dragSourceRow.classList.remove("item", "dragging", "selected", "drop-target");
+        dragKeep.tBodies[0].append(dragSourceRow);
+      }
+      if (searchTimer) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+      }
+      if (searchAbort) {
+        searchAbort.abort();
+        searchAbort = null;
+      }
+      searchSeq++;
+      path = rel;
+      wrap.dataset.path = path;
+      searchInput.value = "";
+      document
+        .querySelectorAll('form.search [name="path"], #upload-form [name="path"]')
+        .forEach((input) => { input.value = path; });
+      updateCrumbs();
+      history.replaceState(null, "", listUrl(path));
+      renderResults(data);
+      requestAnimationFrame(() => {
+        if (!dragItems || !lastDragPoint) return;
+        const el = document.elementFromPoint(lastDragPoint.x, lastDragPoint.y);
+        const target = springRow(el?.closest?.('tr.item[data-dir="true"], tr.parent'));
+        if (target) {
+          clearDropTarget();
+          target.classList.add("drop-target");
+          dropTarget = target;
+          startSpring(target);
+        }
+      });
+    } catch (error) {
+      console.error(error);
+    } finally {
+      springOpening = false;
+    }
+  };
+  const startSpring = (target) => {
+    if (springOpening) return;
+    if (spring && spring.target === target) return;
+    clearSpring();
+    const rel = target.dataset.rel;
+    const timer = setTimeout(() => {
+      if (!spring || spring.target !== target) return;
+      target.classList.add("spring-loading");
+      spring.timer = setTimeout(() => {
+        spring = null;
+        target.classList.remove("spring-loading");
+        openFolderDuringDrag(rel);
+      }, SPRING_BOUNCE);
+    }, SPRING_DELAY);
+    spring = { target, timer };
+  };
   const endItemDrag = () => {
     document.querySelectorAll("tr.item.dragging").forEach((r) => r.classList.remove("dragging"));
+    if (dragSourceRow) {
+      dragSourceRow.remove();
+      dragSourceRow = null;
+    }
+    if (dragKeep) {
+      dragKeep.remove();
+      dragKeep = null;
+    }
     clearDropTarget();
+    clearSpring();
     dragItems = null;
   };
   const canDrop = (dst) => {
@@ -899,6 +1013,10 @@
       return parentRel(rel) !== dst;
     });
   };
+  const springRow = (target) =>
+    target && (target.classList.contains("parent") || canDrop(target.dataset.rel))
+      ? target
+      : null;
   document.addEventListener("dragstart", (e) => {
     if (drag) {
       e.preventDefault();
@@ -906,13 +1024,23 @@
     }
     const tr = e.target.closest?.("tr.item");
     if (!tr || !e.target.closest?.("tr.item a")) return;
+    e.target.closest("a").addEventListener("dragend", () => {
+      if (dragItems) endItemDrag();
+    }, { once: true });
     const targets = selected.has(tr.dataset.rel)
       ? itemRows().filter((r) => selected.has(r.dataset.rel))
       : [tr];
+    dragSourceRow = tr;
     dragItems = {
       sources: targets.map((r) => ({ rel: r.dataset.rel, isDir: r.dataset.dir === "true" })),
     };
     for (const target of targets) target.classList.add("dragging");
+    const ghost = document.createElement("div");
+    ghost.className = `drag-ghost${targets.every((r) => r.dataset.dir === "true") ? " dir" : ""}`;
+    ghost.textContent = targets.length === 1 ? targets[0].dataset.name : `${targets.length} items`;
+    document.body.append(ghost);
+    e.dataTransfer.setDragImage(ghost, 14, 15);
+    setTimeout(() => ghost.remove());
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData(
       "application/x-filemanager-paths",
@@ -925,15 +1053,23 @@
   });
   document.addEventListener("dragend", () => {
     if (dragItems) endItemDrag();
+    else clearSpring();
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!dragItems || e.relatedTarget) return;
+    if (e.clientX > 0 && e.clientY > 0 && e.clientX < innerWidth && e.clientY < innerHeight) return;
+    clearDropTarget();
+    clearSpring();
   });
   document.addEventListener("dragover", (e) => {
     if (!dragItems) return;
     e.preventDefault();
-    const target = e.target.closest?.('tr.item[data-dir="true"]');
-    const ok = !!target && canDrop(target.dataset.rel);
-    e.dataTransfer.dropEffect = ok ? "move" : "none";
-    if (!ok) {
+    lastDragPoint = { x: e.clientX, y: e.clientY };
+    const target = springRow(e.target.closest?.('tr.item[data-dir="true"], tr.parent'));
+    e.dataTransfer.dropEffect = target ? "move" : "none";
+    if (!target) {
       clearDropTarget();
+      clearSpring();
       return;
     }
     if (dropTarget !== target) {
@@ -941,12 +1077,19 @@
       target.classList.add("drop-target");
       dropTarget = target;
     }
+    startSpring(target);
   });
   document.addEventListener("drop", (e) => {
     if (!dragItems) return;
     e.preventDefault();
-    const target = e.target.closest?.('tr.item[data-dir="true"]');
-    if (!target || !canDrop(target.dataset.rel)) return;
+    const target = e.target.closest?.('tr.item[data-dir="true"], tr.parent');
+    const ok = !!target && canDrop(target.dataset.rel);
+    clearSpring();
+    if (!ok) {
+      clearDropTarget();
+      endItemDrag();
+      return;
+    }
     const srcPaths = JSON.stringify(dragItems.sources.map((source) => source.rel));
     const dstDir = target.dataset.rel;
     endItemDrag();
@@ -984,8 +1127,8 @@
     place(e.clientX, e.clientY);
   });
   document.addEventListener("click", (e) => {
-    const tr = e.target.closest("tr.item");
-    if (tr && (e.metaKey || e.ctrlKey)) {
+    const tr = e.target.closest("tr.item, tr.parent");
+    if (tr?.classList.contains("item") && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       const rel = tr.dataset.rel;
       if (selected.has(rel)) selected.delete(rel);
@@ -993,6 +1136,18 @@
       syncSelection();
       hide();
       return;
+    }
+    if (
+      tr &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !e.target.closest("a, button, input, label")
+    ) {
+      const link = tr.querySelector("a[href]");
+      if (link) {
+        location.href = link.href;
+        return;
+      }
     }
     if (!ctx.contains(e.target)) hide();
     if (!barCompress.contains(e.target)) barCompressFormats.hidden = true;

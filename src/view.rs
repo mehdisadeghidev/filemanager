@@ -229,7 +229,7 @@ pub fn page(cx: &Cx, listing: Listing) -> impl View {
                     </thead>
                     <tbody>
                         if let Some(parent) = parent {
-                            <tr class="parent">
+                            <tr class="parent" data-rel=(parent.clone())>
                                 <td colspan="3"><a href=(list_url(&parent)) draggable="false">".."</a></td>
                             </tr>
                         }
